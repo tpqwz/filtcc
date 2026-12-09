@@ -8,11 +8,13 @@ payload bytes. An out-of-bounds access or a use after free panics.
 An integer store does not create or clear a capability.
 
 This is not the [Fil-C](https://github.com/pizlonator/fil-c) compiler.
-Fil-C is a clang/LLVM toolchain that recompiles libc. Fil-TCC 0.2.0
-does not ship a full libc, libdl, libpthread, or the C startup files.
-Ordinary `-filc` links the copies on the host. `lib/filc_rt.c` is
-compiled without `-filc`. This release does not make a memory-safe
-kernel or desktop.
+Fil-C is a clang/LLVM toolchain that recompiles libc. Fil-TCC's
+destination is libc, libdl, libpthread, the C startup files,
+programs, kernels, and desktops compiled with `-filc`, so the checks
+sit inside that code. Release 0.2.0 has the compiler and a
+freestanding link. The full libc and the startup files come next.
+Ordinary `-filc` links the host copies. `lib/filc_rt.c` is compiled
+without `-filc`.
 
 `-filc -nostdlib` is the start of that libc. The trusted runtime and
 the checked helpers are still linked. Host crt and host libc are not.
