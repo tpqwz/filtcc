@@ -64,8 +64,20 @@
  * of 0 does not touch the list. select checks each fd_set and
  * the timeval when those pointers are set. unlink, rmdir, mkdir,
  * chdir, chmod, access, chown, and truncate check a path.
- * symlink and link check both paths. mkstemp checks a writable
- * template. readv and writev check each iovec buffer. waitpid
+ * symlink and link check both paths. mkstemp, mkostemp, mkstemps,
+ * and mkostemps check a writable template, including the terminator.
+ * execv and execvp check a terminated path and a NULL-terminated
+ * argv of terminated strings. execve, execvpe, and execveat do
+ * the same and check envp when it is set. A null envp is inherited.
+ * fexecve checks argv and envp the same way. A null argv panics.
+ * execl and execlp check the path and each string argument. A null
+ * argument ends that list. execle checks those strings and envp
+ * when it is set. system checks a command string. A null command
+ * asks whether a shell exists and does not read. popen checks the
+ * command and the mode. posix_spawn and posix_spawnp check a path,
+ * argv, and envp the same way as execve. A pid, file-actions, or
+ * attributes pointer is checked when it is set.
+ * readv and writev check each iovec buffer. waitpid
  * checks an int when the status pointer is set. getrandom checks
  * buflen writable bytes. openat, unlinkat, mkdirat, symlinkat,
  * linkat, renameat, fchmodat, and lchown check their paths.
@@ -77,6 +89,10 @@
  * checks length writable bytes. sigaction checks the struct.
  * SIG_DFL and SIG_IGN are not functions. Any other handler must
  * be one. A saved action keeps that function capability.
+ * pselect checks each fd_set, a timespec, and a sigset_t when
+ * those pointers are set. ppoll checks nfds pollfd slots, a
+ * timespec, and a sigset_t the same way. A count of 0 does not
+ * touch the poll array.
  * fgetws checks n wchar_t. A negative n panics. A zero n is a
  * size-0 check. The return keeps the buffer capability.
  * getline and getdelim do too. A buffer that cannot hold the line is
@@ -119,7 +135,9 @@
  * walks its call frame the same way. Direct printf, vprintf, and an
  * indirect printf check a positional %N$ argument. A .* precision
  * is a byte count, and a negative precision means the precision
- * was omitted.
+ * was omitted. asprintf and vasprintf check the format the same
+ * way, require a writable char **, and copy the glibc buffer into
+ * a filc string of the returned length plus a NUL.
  * %ls is a wide
  * string: no precision means a wchar terminator inside the object,
  * and a precision counts wchar_t. wprintf, fwprintf, swprintf, and
@@ -251,12 +269,22 @@
  * when size is 0, and the libc buffer is freed. realpath checks a
  * terminated path. A caller buffer must hold PATH_MAX writable bytes.
  * A null buffer is copied into a filc heap object of the path length
- * and the libc buffer is freed. sscanf requires a
+ * and the libc buffer is freed. canonicalize_file_name checks a
+ * terminated path and copies the glibc path into a filc string.
+ * getlogin_r, ttyname_r, and ptsname_r check buflen writable bytes.
+ * A length of 0 does not touch the buffer. sscanf requires a
  * terminator in the source and the format. Each storing conversion
  * checks a writable destination of that conversion's size. %s and
  * scansets need an explicit width. %ls with a width stores that many
  * wchar_t plus a terminator. %lc stores one wchar_t. A positional
- * conversion, %p, %m, and a scanset panic instead of calling libc.
+ * %N$ conversion checks that destination. %N$* stores nothing.
+ * %p stores one pointer. A scanset with a width stores that many
+ * bytes plus a NUL. %ms and %m[...] copy the glibc buffer into a
+ * filc string, including the NUL. %mc copies that many raw bytes
+ * and adds no NUL. %n is stored and is not an assignment, so it
+ * does not hide a later %m. A scanset with no width, a %s with no
+ * width, a wide %m, and a suppressed or non-s/c/[ %m panic
+ * instead of calling libc.
  * fscanf and
  * scanf check the format and each destination the same way. vsscanf,
  * vfscanf, and vscanf do too: va_start remembers which frame owns the
@@ -301,6 +329,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <spawn.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <inttypes.h>
@@ -338,6 +367,115 @@
 #ifdef __attribute__
 # undef __attribute__
 #endif
+
+/* The runtime must not call the symbols malloc, calloc, realloc, or
+ * free. A libc compiled with -filc defines those names, and the
+ * dynamic linker would send the runtime back into that libc. Pages
+ * come from the kernel instead. */
+long filc_syscall(long n, long a, long b, long c, long d, long e, long f);
+
+struct filc_raw_hdr {
+    size_t size;
+    size_t map;
+};
+
+static void *filc_raw_mmap(size_t n)
+{
+    long p;
+    p = filc_syscall(9, 0, (long)n, 3, 0x22, -1, 0);
+    if (p < 0)
+        return NULL;
+    return (void *)p;
+}
+
+static void filc_raw_munmap(void *p, size_t n)
+{
+    if (p && n)
+        filc_syscall(11, (long)p, (long)n, 0, 0, 0, 0);
+}
+
+static size_t filc_raw_maplen(size_t n)
+{
+    size_t total, page;
+    page = 4096;
+    if (n > (size_t)-1 - sizeof(struct filc_raw_hdr))
+        return 0;
+    total = n + sizeof(struct filc_raw_hdr);
+    return (total + page - 1) & ~(page - 1);
+}
+
+static void *filc_raw_malloc(size_t n)
+{
+    size_t map;
+    char *block;
+    struct filc_raw_hdr *h;
+    if (n == 0)
+        n = 1;
+    map = filc_raw_maplen(n);
+    if (!map)
+        return NULL;
+    block = filc_raw_mmap(map);
+    if (!block)
+        return NULL;
+    h = (struct filc_raw_hdr *)block;
+    h->size = n;
+    h->map = map;
+    return block + sizeof(*h);
+}
+
+static void filc_raw_free(void *p)
+{
+    struct filc_raw_hdr *h;
+    if (!p)
+        return;
+    h = (struct filc_raw_hdr *)p - 1;
+    filc_raw_munmap(h, h->map);
+}
+
+static void *filc_raw_calloc(size_t n, size_t s)
+{
+    size_t total, i;
+    unsigned char *b;
+    if (n && s > (size_t)-1 / n)
+        return NULL;
+    total = n * s;
+    b = filc_raw_malloc(total);
+    if (!b)
+        return NULL;
+    for (i = 0; i < total; i++)
+        b[i] = 0;
+    return b;
+}
+
+static void *filc_raw_realloc(void *p, size_t n)
+{
+    struct filc_raw_hdr *h;
+    unsigned char *a, *b;
+    size_t copy, i;
+    void *np;
+    if (!p)
+        return filc_raw_malloc(n);
+    h = (struct filc_raw_hdr *)p - 1;
+    if (n <= h->size) {
+        h->size = n;
+        return p;
+    }
+    np = filc_raw_malloc(n);
+    if (!np)
+        return NULL;
+    copy = h->size;
+    a = p;
+    b = np;
+    for (i = 0; i < copy; i++)
+        b[i] = a[i];
+    filc_raw_free(p);
+    return np;
+}
+
+#define malloc filc_raw_malloc
+#define calloc filc_raw_calloc
+#define realloc filc_raw_realloc
+#define free filc_raw_free
 
 #define FILC_READONLY 1
 #define FILC_FUNC     2
@@ -605,10 +743,53 @@ static void filc_unlock(void)
         pthread_sigmask(SIG_SETMASK, &filc_saved_mask, NULL);
 }
 
+static void filc_err_write(const char *s, unsigned long n)
+{
+    if (s && n)
+        filc_syscall(1, 2, (long)s, (long)n, 0, 0, 0);
+}
+
+static void filc_err_str(const char *s)
+{
+    unsigned long n = 0;
+    if (!s)
+        s = "(null)";
+    while (s[n])
+        n++;
+    filc_err_write(s, n);
+}
+
+static void filc_err_hex(unsigned long v)
+{
+    char buf[18];
+    int i;
+    buf[0] = '0';
+    buf[1] = 'x';
+    for (i = 0; i < 16; i++)
+        buf[2 + i] = "0123456789abcdef"[(v >> ((15 - i) * 4)) & 0xf];
+    filc_err_write(buf, 18);
+}
+
+static void filc_err_dec(unsigned long v)
+{
+    char buf[32];
+    int i = 32;
+    if (!v) {
+        filc_err_write("0", 1);
+        return;
+    }
+    while (v) {
+        buf[--i] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    filc_err_write(buf + i, (unsigned long)(32 - i));
+}
+
 void filc_panic(const char *msg)
 {
-    fprintf(stderr, "filc: %s\n", msg ? msg : "panic");
-    fflush(stderr);
+    filc_err_str("filc: ");
+    filc_err_str(msg ? msg : "panic");
+    filc_err_str("\n");
     abort();
 }
 
@@ -617,8 +798,9 @@ void filc_panic(const char *msg)
  * uses them, and tests/filc/gc_pause.c and gc_mt.c do too. */
 void filc_unchecked(const char *name)
 {
-    fprintf(stderr, "filc: unchecked %s\n", name ? name : "libc");
-    fflush(stderr);
+    filc_err_str("filc: unchecked ");
+    filc_err_str(name ? name : "libc");
+    filc_err_str("\n");
     abort();
 }
 
@@ -794,10 +976,17 @@ void filc_check(void *lower, void *ptr, size_t size, int write)
     if (p < lo || p > hi || size > (size_t)(hi - p)) {
         void *ret = __builtin_return_address(0);
         filc_unlock();
-        fprintf(stderr,
-            "filc: out of bounds ptr=%p lower=%p upper=%p size=%zu ret=%p\n",
-            ptr, (void *)lo, (void *)hi, size, ret);
-        fflush(stderr);
+        filc_err_str("filc: out of bounds ptr=");
+        filc_err_hex((unsigned long)ptr);
+        filc_err_str(" lower=");
+        filc_err_hex(lo);
+        filc_err_str(" upper=");
+        filc_err_hex(hi);
+        filc_err_str(" size=");
+        filc_err_dec(size);
+        filc_err_str(" ret=");
+        filc_err_hex((unsigned long)ret);
+        filc_err_str("\n");
         abort();
     }
     filc_unlock();
@@ -932,12 +1121,16 @@ static void *filc_alloc_heap_at(size_t size, size_t align, int zero)
     /* block and hdr are 16-aligned, so the payload needs at most
      * align-16 bytes of padding to land on align. */
     pad = align - 16;
-    if (pad > (size_t)-1 - hdr || size > (size_t)-1 - hdr - pad)
+    if (pad > (size_t)-1 - hdr || size > (size_t)-1 - hdr - pad) {
+        filc_ret_cap = NULL;
         return NULL;
+    }
     total = hdr + pad + size;
     block = zero ? (char *)calloc(1, total) : (char *)malloc(total);
-    if (!block)
+    if (!block) {
+        filc_ret_cap = NULL;
         return NULL;
+    }
     raw = (uintptr_t)(block + hdr);
     aligned = (raw + align - 1) & ~(align - 1);
     payload = (void *)aligned;
@@ -953,6 +1146,9 @@ static void *filc_alloc_heap_at(size_t size, size_t align, int zero)
     filc_heap_bytes += size;
     filc_insert(o);
     filc_unlock();
+    /* The pointer is the lower. A -nostdlib caller learns that through
+     * filc_get_ret. Hosted malloc still uses the pointer bits directly. */
+    filc_ret_cap = payload;
     return payload;
 }
 
@@ -963,8 +1159,10 @@ static void *filc_alloc_heap(size_t size, int zero)
 
 void *filc_aligned_alloc(size_t align, size_t size)
 {
-    if (!align || (align & (align - 1)) || size % align)
+    if (!align || (align & (align - 1)) || size % align) {
+        filc_ret_cap = NULL;
         return NULL;
+    }
     filc_maybe_gc();
     return filc_alloc_heap_at(size, align, 0);
 }
@@ -975,10 +1173,30 @@ void *filc_malloc(size_t size)
     return filc_alloc_heap(size, 0);
 }
 
+/* C args are n, a, b, c, d, e, f. The kernel wants n in %rax, then
+ * %rdi, %rsi, %rdx, %r10, %r8, %r9. The 7th C argument is at 8(%rsp). */
+long filc_syscall(long n, long a, long b, long c, long d, long e, long f);
+asm(
+    ".text\n"
+    ".globl filc_syscall\n"
+    "filc_syscall:\n"
+    "mov %rdi, %rax\n"
+    "mov %rsi, %rdi\n"
+    "mov %rdx, %rsi\n"
+    "mov %rcx, %rdx\n"
+    "mov %r8, %r10\n"
+    "mov %r9, %r8\n"
+    "mov 8(%rsp), %r9\n"
+    "syscall\n"
+    "ret\n"
+);
+
 void *filc_calloc(size_t nmemb, size_t size)
 {
-    if (nmemb && size > (size_t)-1 / nmemb)
+    if (nmemb && size > (size_t)-1 / nmemb) {
+        filc_ret_cap = NULL;
         return NULL;
+    }
     filc_maybe_gc();
     return filc_alloc_heap(nmemb * size, 1);
 }
@@ -4015,6 +4233,35 @@ int filc_mkstemp(void *tl, char *template)
     return mkstemp(template);
 }
 
+/* The suffix length only tells glibc where XXXXXX sits. The whole
+ * template, including its terminator, is what gets written. */
+int filc_mkostemp(void *tl, char *template, int flags)
+{
+    size_t n;
+    filc_strlen(tl, template);
+    n = strlen(template) + 1;
+    filc_check(tl, template, n, 1);
+    return mkostemp(template, flags);
+}
+
+int filc_mkstemps(void *tl, char *template, int suffixlen)
+{
+    size_t n;
+    filc_strlen(tl, template);
+    n = strlen(template) + 1;
+    filc_check(tl, template, n, 1);
+    return mkstemps(template, suffixlen);
+}
+
+int filc_mkostemps(void *tl, char *template, int suffixlen, int flags)
+{
+    size_t n;
+    filc_strlen(tl, template);
+    n = strlen(template) + 1;
+    filc_check(tl, template, n, 1);
+    return mkostemps(template, suffixlen, flags);
+}
+
 static void filc_iov_check(void *il, const struct iovec *iov, int iovcnt,
     int writing)
 {
@@ -4249,6 +4496,40 @@ int filc_sigaction(int sig, void *al, const struct sigaction *act, void *ol,
     if (r == 0 && old)
         filc_sigact_publish(ol, old);
     return r;
+}
+
+int filc_pselect(int nfds, void *rl, fd_set *readfds, void *wl, fd_set *writefds,
+    void *el, fd_set *exceptfds, void *tl, const struct timespec *timeout,
+    void *sl, const sigset_t *mask)
+{
+    if (readfds)
+        filc_check(rl, readfds, sizeof(*readfds), 1);
+    if (writefds)
+        filc_check(wl, writefds, sizeof(*writefds), 1);
+    if (exceptfds)
+        filc_check(el, exceptfds, sizeof(*exceptfds), 1);
+    if (timeout)
+        filc_check(tl, (void *)timeout, sizeof(*timeout), 0);
+    if (mask)
+        filc_check(sl, (void *)mask, sizeof(*mask), 0);
+    return pselect(nfds, readfds, writefds, exceptfds, timeout, mask);
+}
+
+int filc_ppoll(void *fl, struct pollfd *fds, nfds_t nfds, void *tl,
+    const struct timespec *timeout, void *sl, const sigset_t *mask)
+{
+    size_t bytes;
+    if (nfds) {
+        if (nfds > (size_t)-1 / sizeof(*fds))
+            filc_panic("out of bounds");
+        bytes = (size_t)nfds * sizeof(*fds);
+        filc_check(fl, fds, bytes, 1);
+    }
+    if (timeout)
+        filc_check(tl, (void *)timeout, sizeof(*timeout), 0);
+    if (mask)
+        filc_check(sl, (void *)mask, sizeof(*mask), 0);
+    return ppoll(fds, nfds, timeout, mask);
 }
 
 ssize_t filc_write(void *lower, int fd, const void *buf, size_t count)
@@ -4495,6 +4776,190 @@ char *filc_realpath(void *pl, const char *path, void *bl, char *buf)
     r = realpath(path, buf);
     filc_ret_cap = r ? bl : NULL;
     return r;
+}
+
+/* Always allocates. The glibc buffer is copied into a filc string. */
+char *filc_canonicalize_file_name(void *pl, const char *path)
+{
+    char *r, *d;
+    size_t n;
+    filc_strlen(pl, path);
+    r = canonicalize_file_name(path);
+    if (!r) {
+        filc_ret_cap = NULL;
+        return NULL;
+    }
+    n = strlen(r) + 1;
+    d = filc_malloc(n);
+    if (!d) {
+        free(r);
+        filc_ret_cap = NULL;
+        return NULL;
+    }
+    memcpy(d, r, n);
+    free(r);
+    filc_ret_cap = d;
+    return d;
+}
+
+/* A length of 0 does not write. These return an errno value. */
+int filc_getlogin_r(void *bl, char *buf, size_t len)
+{
+    if (len)
+        filc_check(bl, buf, len, 1);
+    return getlogin_r(buf, len);
+}
+
+int filc_ttyname_r(int fd, void *bl, char *buf, size_t len)
+{
+    if (len)
+        filc_check(bl, buf, len, 1);
+    return ttyname_r(fd, buf, len);
+}
+
+int filc_ptsname_r(int fd, void *bl, char *buf, size_t len)
+{
+    if (len)
+        filc_check(bl, buf, len, 1);
+    return ptsname_r(fd, buf, len);
+}
+
+/* A NULL-terminated list of C strings. allow_null is for envp, which
+ * inherits the current environment. argv itself may not be null. */
+static void filc_cstr_array(void *al, char *const *v, int allow_null)
+{
+    size_t i;
+    if (!v) {
+        if (allow_null)
+            return;
+        filc_panic("out of bounds");
+    }
+    for (i = 0; ; i++) {
+        char *s;
+        void *cap;
+        if (i == (size_t)-1 / sizeof(char *))
+            filc_panic("out of bounds");
+        filc_check(al, (char *)v + i * sizeof(char *), sizeof(char *), 0);
+        s = v[i];
+        if (!s)
+            return;
+        cap = filc_load_cap(al, (void *)&v[i]);
+        filc_strlen(cap, s);
+    }
+}
+
+/* A null pointer is the end of an execl argument list, not a string. */
+void filc_strlen_or_null(void *lower, const char *s)
+{
+    if (s)
+        filc_strlen(lower, s);
+}
+
+/* Direct execle passes envp here. A null list inherits. */
+void filc_check_cstrs(void *al, char *const *v, int allow_null)
+{
+    filc_cstr_array(al, v, allow_null);
+}
+
+int filc_execv(void *pl, const char *path, void *al, char *const *argv)
+{
+    filc_strlen(pl, path);
+    filc_cstr_array(al, argv, 0);
+    return execv(path, argv);
+}
+
+int filc_execvp(void *pl, const char *file, void *al, char *const *argv)
+{
+    filc_strlen(pl, file);
+    filc_cstr_array(al, argv, 0);
+    return execvp(file, argv);
+}
+
+int filc_execve(void *pl, const char *path, void *al, char *const *argv,
+    void *el, char *const *envp)
+{
+    filc_strlen(pl, path);
+    filc_cstr_array(al, argv, 0);
+    filc_cstr_array(el, envp, 1);
+    return execve(path, argv, envp);
+}
+
+int filc_execvpe(void *pl, const char *file, void *al, char *const *argv,
+    void *el, char *const *envp)
+{
+    filc_strlen(pl, file);
+    filc_cstr_array(al, argv, 0);
+    filc_cstr_array(el, envp, 1);
+    return execvpe(file, argv, envp);
+}
+
+int filc_fexecve(int fd, void *al, char *const *argv, void *el,
+    char *const *envp)
+{
+    filc_cstr_array(al, argv, 0);
+    filc_cstr_array(el, envp, 1);
+    return fexecve(fd, argv, envp);
+}
+
+int filc_execveat(int dirfd, void *pl, const char *path, void *al,
+    char *const *argv, void *el, char *const *envp, int flags)
+{
+    filc_strlen(pl, path);
+    filc_cstr_array(al, argv, 0);
+    filc_cstr_array(el, envp, 1);
+    return execveat(dirfd, path, argv, envp, flags);
+}
+
+int filc_system(void *cl, const char *cmd)
+{
+    if (cmd)
+        filc_strlen(cl, cmd);
+    return system(cmd);
+}
+
+/* FILE* stays a libc pointer. Both strings must be terminated. */
+FILE *filc_popen(void *cl, const char *cmd, void *ml, const char *mode)
+{
+    filc_strlen(cl, cmd);
+    filc_strlen(ml, mode);
+    return popen(cmd, mode);
+}
+
+static int filc_spawn(void *pidl, pid_t *pid, void *pathl, const char *path,
+    void *fal, const posix_spawn_file_actions_t *fa,
+    void *atl, const posix_spawnattr_t *attr,
+    void *al, char *const *argv, void *el, char *const *envp, int search)
+{
+    if (pid)
+        filc_check(pidl, pid, sizeof(*pid), 1);
+    filc_strlen(pathl, path);
+    if (fa)
+        filc_check(fal, (void *)fa, sizeof(*fa), 0);
+    if (attr)
+        filc_check(atl, (void *)attr, sizeof(*attr), 0);
+    filc_cstr_array(al, argv, 0);
+    filc_cstr_array(el, envp, 1);
+    if (search)
+        return posix_spawnp(pid, path, fa, attr, argv, envp);
+    return posix_spawn(pid, path, fa, attr, argv, envp);
+}
+
+int filc_posix_spawn(void *pidl, pid_t *pid, void *pathl, const char *path,
+    void *fal, const posix_spawn_file_actions_t *fa,
+    void *atl, const posix_spawnattr_t *attr,
+    void *al, char *const *argv, void *el, char *const *envp)
+{
+    return filc_spawn(pidl, pid, pathl, path, fal, fa, atl, attr, al, argv,
+        el, envp, 0);
+}
+
+int filc_posix_spawnp(void *pidl, pid_t *pid, void *pathl, const char *file,
+    void *fal, const posix_spawn_file_actions_t *fa,
+    void *atl, const posix_spawnattr_t *attr,
+    void *al, char *const *argv, void *el, char *const *envp)
+{
+    return filc_spawn(pidl, pid, pathl, file, fal, fa, atl, attr, al, argv,
+        el, envp, 1);
 }
 
 /* A dlopen handle is not a byte object and not a heap object. free()
@@ -6287,12 +6752,243 @@ static size_t filc_scan_int_size(int len)
     return 4;
 }
 
+static int filc_scan_len(const char **ps)
+{
+    const char *s;
+    int len;
+    s = *ps;
+    len = 0;
+    if (*s == 'h') {
+        s++;
+        if (*s == 'h') {
+            len = 1;
+            s++;
+        } else {
+            len = 2;
+        }
+    } else if (*s == 'l') {
+        s++;
+        if (*s == 'l') {
+            len = 4;
+            s++;
+        } else {
+            len = 3;
+        }
+    } else if (*s == 'z' || *s == 't' || *s == 'j' || *s == 'q') {
+        len = (*s == 'q') ? 4 : 5;
+        s++;
+    } else if (*s == 'L') {
+        len = 6;
+        s++;
+    }
+    *ps = s;
+    return len;
+}
+
+/* The set runs until the matching ]. A leading ] is a member.
+ * An unbounded scanset still panics: libc would write until
+ * the input stops matching. A width stores that many bytes
+ * plus a NUL, the same rule as %s. %p stores one pointer. */
+static int filc_scan_take_m(const char **ps)
+{
+    if (**ps != 'm')
+        return 0;
+    (*ps)++;
+    return 1;
+}
+
+static void filc_scan_set(const char **ps)
+{
+    const char *s;
+    s = *ps;
+    if (*s == '^')
+        s++;
+    if (*s == ']')
+        s++;
+    while (*s && *s != ']')
+        s++;
+    if (*s == ']')
+        s++;
+    *ps = s;
+}
+
+/* Width is the maximum field. %s stores width bytes plus a NUL.
+ * A missing %s width still panics: libc would write until whitespace. */
+static size_t filc_scan_store_size(char spec, int len, long width)
+{
+    switch (spec) {
+    case 'd':
+    case 'i':
+    case 'u':
+    case 'o':
+    case 'x':
+    case 'X':
+    case 'n':
+        return filc_scan_int_size(len);
+    case 'c':
+        if (len == 3)
+            return sizeof(wchar_t);
+        return (width > 0) ? (size_t)width : 1;
+    case 's':
+    case '[':
+        if (width < 0)
+            filc_panic("unchecked sscanf");
+        if (len == 3)
+            return filc_wbytes((size_t)width + 1);
+        return (size_t)width + 1;
+    case 'p':
+        return sizeof(void *);
+    case 'a':
+    case 'e':
+    case 'f':
+    case 'g':
+    case 'A':
+    case 'E':
+    case 'F':
+    case 'G':
+        if (len == 6)
+            return sizeof(long double);
+        if (len == 3 || len == 4)
+            return sizeof(double);
+        if (len == 0)
+            return sizeof(float);
+        filc_panic("unchecked sscanf");
+    default:
+        filc_panic("unchecked sscanf");
+    }
+    return 0;
+}
+
+/* %m asks libc to allocate. The walk records each destination.
+ * After libc returns, filc_scan_adopt copies the first n strings
+ * into filc objects and frees the libc buffers. exact > 0 is a
+ * %mc byte count with no terminator. exact == 0 is strlen+1. */
+static __thread void *filc_scan_m_ptr[FILC_FMT_MAX];
+static __thread void *filc_scan_m_cap[FILC_FMT_MAX];
+static __thread int filc_scan_m_ord[FILC_FMT_MAX];
+static __thread int filc_scan_m_exact[FILC_FMT_MAX];
+static __thread int filc_scan_m_n;
+static __thread int filc_scan_store_i;
+
+/* counts is 0 for %n: glibc stores it and does not add it to the
+ * assignment count filc_scan_adopt compares against. */
+static void filc_scan_saw_store(void *p, void *cap, int alloc, int exact,
+    int counts)
+{
+    if (alloc) {
+        if (filc_scan_m_n >= FILC_FMT_MAX)
+            filc_panic("out of bounds");
+        filc_scan_m_ptr[filc_scan_m_n] = p;
+        filc_scan_m_cap[filc_scan_m_n] = cap;
+        filc_scan_m_ord[filc_scan_m_n] = filc_scan_store_i;
+        filc_scan_m_exact[filc_scan_m_n] = exact;
+        filc_scan_m_n++;
+    }
+    if (counts)
+        filc_scan_store_i++;
+}
+
+/* Every scanf destination is a pointer. Numbered arguments are
+ * recorded in order for a direct call. vsscanf and an indirect
+ * sscanf replay the va_list and match the pointer to a capability
+ * that frame passed. %N$* consumes input and stores nothing. */
+static void filc_scan_pos_one(int mode, va_list *ap, int cap_i, void *save,
+    int idx, size_t sz, int alloc, int exact, int counts)
+{
+    struct filc_va_sim base;
+    signed char cls[FILC_FMT_MAX];
+    int depth, from, i;
+    void *p, *cap;
+    if (mode == 0) {
+        if (idx < 0 || idx >= filc_fmt_n || !filc_fmt_isptr[idx])
+            filc_panic("out of bounds");
+        filc_check(filc_fmt_cap[idx], filc_fmt_arg[idx], sz, 1);
+        filc_scan_saw_store(filc_fmt_arg[idx], filc_fmt_cap[idx], alloc, exact,
+            counts);
+        return;
+    }
+    for (i = 0; i < FILC_FMT_MAX; i++)
+        cls[i] = 0;
+    filc_va_sim_load(&base, ap);
+    depth = filc_fmt_va_frame(mode, cap_i, save, &from);
+    p = filc_va_slot_ptr(filc_va_arg_slot(&base, cls, idx));
+    cap = filc_fmt_cap_hold(depth, from, p);
+    filc_check(cap, p, sz, 1);
+    filc_scan_saw_store(p, cap, alloc, exact, counts);
+}
+
+static void filc_scan_walk_pos(int mode, va_list *ap, int cap_i, void *save)
+{
+    const char *s;
+    s = filc_fmt_s;
+    while (s && *s) {
+        int data, data_set, suppress, alloc, len, exact;
+        long width;
+        char spec;
+        size_t sz;
+        if (*s != '%') {
+            s++;
+            continue;
+        }
+        s++;
+        if (*s == '%') {
+            s++;
+            continue;
+        }
+        data = -1;
+        data_set = filc_fmt_dollar(&s, &data);
+        suppress = 0;
+        alloc = 0;
+        exact = 0;
+        if (*s == '*') {
+            suppress = 1;
+            s++;
+        }
+        if (filc_scan_take_m(&s))
+            alloc = 1;
+        width = -1;
+        if (*s >= '0' && *s <= '9') {
+            width = 0;
+            while (*s >= '0' && *s <= '9') {
+                if (width > 100000000L)
+                    filc_panic("out of bounds");
+                width = width * 10 + (long)(*s - '0');
+                s++;
+            }
+        }
+        if (filc_scan_take_m(&s))
+            alloc = 1;
+        len = filc_scan_len(&s);
+        spec = *s;
+        if (spec == 0)
+            filc_panic("out of bounds");
+        s++;
+        if (spec == '[')
+            filc_scan_set(&s);
+        if (alloc) {
+            if (suppress || len == 3
+                || (spec != 's' && spec != 'c' && spec != '['))
+                filc_panic("unchecked sscanf");
+            sz = sizeof(void *);
+            exact = (spec == 'c') ? (width > 0 ? (int)width : 1) : 0;
+        } else {
+            sz = filc_scan_store_size(spec, len, width);
+        }
+        if (suppress)
+            continue;
+        if (!data_set)
+            filc_panic("unchecked sscanf");
+        filc_scan_pos_one(mode, ap, cap_i, save, data, sz, alloc, exact,
+            spec != 'n');
+    }
+}
+
 /* mode 0: destinations recorded by filc_fmt_ptr.
  * mode 1: this call's frame (indirect sscanf/fscanf/scanf).
  * mode 2: the va_list save area bound at va_start. */
 static void *filc_scan_arg(va_list *ap, void *base);
 static void filc_scan_check_one(int *ai, int mode, va_list *ap, int *cap_i,
-    void *save, size_t sz)
+    void *save, size_t sz, int alloc, int exact, int counts)
 {
     void *p, *cap;
     int i;
@@ -6311,6 +7007,7 @@ static void filc_scan_check_one(int *ai, int mode, va_list *ap, int *cap_i,
         cap = filc_fmt_cap[i];
     }
     filc_check(cap, p, sz, 1);
+    filc_scan_saw_store(p, cap, alloc, exact, counts);
 }
 
 /* Direct sscanf records destinations with the printf helpers, then
@@ -6324,13 +7021,20 @@ static void filc_scan_walk(int mode, va_list *ap, int cap_i, void *save)
 
     s = filc_fmt_s;
     ai = 0;
+    filc_scan_m_n = 0;
+    filc_scan_store_i = 0;
+    if (filc_fmt_has_pos(s)) {
+        filc_scan_walk_pos(mode, ap, cap_i, save);
+        filc_fmt_drop();
+        return;
+    }
     if (!s) {
         /* A wide format allocated a narrow copy. Narrow scans did not. */
         filc_fmt_drop();
         return;
     }
     while (*s) {
-        int suppress, len;
+        int suppress, alloc, len, exact;
         long width;
         char spec;
         size_t sz;
@@ -6345,12 +7049,16 @@ static void filc_scan_walk(int mode, va_list *ap, int cap_i, void *save)
             continue;
         }
         suppress = 0;
+        alloc = 0;
+        exact = 0;
         if (*s == '*') {
             suppress = 1;
             s++;
         }
-        if (filc_fmt_pos(s) || *s == 'm')
+        if (filc_fmt_pos(s))
             filc_panic("unchecked sscanf");
+        if (filc_scan_take_m(&s))
+            alloc = 1;
         width = -1;
         if (*s >= '0' && *s <= '9') {
             width = 0;
@@ -6361,84 +7069,28 @@ static void filc_scan_walk(int mode, va_list *ap, int cap_i, void *save)
                 s++;
             }
         }
-        len = 0;
-        if (*s == 'h') {
-            s++;
-            if (*s == 'h') {
-                len = 1;
-                s++;
-            } else {
-                len = 2;
-            }
-        } else if (*s == 'l') {
-            s++;
-            if (*s == 'l') {
-                len = 4;
-                s++;
-            } else {
-                len = 3;
-            }
-        } else if (*s == 'z' || *s == 't' || *s == 'j' || *s == 'q') {
-            len = (*s == 'q') ? 4 : 5;
-            s++;
-        } else if (*s == 'L') {
-            len = 6;
-            s++;
-        }
+        if (filc_scan_take_m(&s))
+            alloc = 1;
+        len = filc_scan_len(&s);
         spec = *s;
         if (spec == 0)
             filc_panic("out of bounds");
         s++;
-        sz = 0;
-        switch (spec) {
-        case 'd':
-        case 'i':
-        case 'u':
-        case 'o':
-        case 'x':
-        case 'X':
-        case 'n':
-            sz = filc_scan_int_size(len);
-            break;
-        case 'c':
-            /* %lc stores one wchar_t. A width limits the input bytes. */
-            if (len == 3)
-                sz = sizeof(wchar_t);
-            else
-                sz = (width > 0) ? (size_t)width : 1;
-            break;
-        case 's':
-            /* A missing width would let libc write until whitespace. */
-            if (width < 0)
+        if (spec == '[')
+            filc_scan_set(&s);
+        if (alloc) {
+            if (suppress || len == 3
+                || (spec != 's' && spec != 'c' && spec != '['))
                 filc_panic("unchecked sscanf");
-            if (len == 3)
-                sz = filc_wbytes((size_t)width + 1);
-            else
-                sz = (size_t)width + 1;
-            break;
-        case 'a':
-        case 'e':
-        case 'f':
-        case 'g':
-        case 'A':
-        case 'E':
-        case 'F':
-        case 'G':
-            if (len == 6)
-                sz = sizeof(long double);
-            else if (len == 3 || len == 4)
-                sz = sizeof(double);
-            else if (len == 0)
-                sz = sizeof(float);
-            else
-                filc_panic("unchecked sscanf");
-            break;
-        default:
-            filc_panic("unchecked sscanf");
+            sz = sizeof(void *);
+            exact = (spec == 'c') ? (width > 0 ? (int)width : 1) : 0;
+        } else {
+            sz = filc_scan_store_size(spec, len, width);
         }
         if (suppress)
             continue;
-        filc_scan_check_one(&ai, mode, ap, &cap_i, save, sz);
+        filc_scan_check_one(&ai, mode, ap, &cap_i, save, sz, alloc, exact,
+            spec != 'n');
     }
     filc_fmt_drop();
 }
@@ -6446,6 +7098,35 @@ static void filc_scan_walk(int mode, va_list *ap, int cap_i, void *save)
 void filc_scan_end(void)
 {
     filc_scan_walk(0, NULL, 0, NULL);
+}
+
+/* n is how many conversions libc assigned. Earlier %m results are
+ * glibc heap strings. Copy each into a filc object and free the
+ * libc buffer. A conversion libc did not assign is left untouched. */
+void filc_scan_adopt(int n)
+{
+    int i;
+    for (i = 0; i < filc_scan_m_n; i++) {
+        char *g, *d;
+        size_t nb;
+        if (n < 0 || filc_scan_m_ord[i] >= n)
+            continue;
+        g = *(char **)filc_scan_m_ptr[i];
+        if (!g)
+            continue;
+        nb = filc_scan_m_exact[i] > 0
+            ? (size_t)filc_scan_m_exact[i] : strlen(g) + 1;
+        d = filc_malloc(nb);
+        if (!d) {
+            free(g);
+            filc_panic("out of memory");
+        }
+        memcpy(d, g, nb);
+        free(g);
+        filc_store_ptr(filc_scan_m_cap[i], filc_scan_m_ptr[i], d,
+            (uintptr_t)d);
+    }
+    filc_scan_m_n = 0;
 }
 
 /* __va_arg in libtcc1-filc.a is instrumented. It reads call cap 0 as
@@ -6489,6 +7170,46 @@ void filc_vscan(void *al, va_list ap)
     va_copy(aq, ap);
     filc_scan_va(2, &aq, 0, save);
     va_end(aq);
+}
+
+/* asprintf stores a glibc buffer. Remember the slot, then copy. */
+static __thread void *filc_asp_ptr;
+static __thread void *filc_asp_cap;
+static __thread int filc_asp_on;
+
+void filc_asprintf_arm(void *pl, char **strp)
+{
+    filc_check(pl, strp, sizeof(void *), 1);
+    filc_asp_ptr = strp;
+    filc_asp_cap = pl;
+    filc_asp_on = 1;
+}
+
+/* n is the length glibc reported, not counting the NUL. A negative
+ * n leaves the slot alone: glibc's contents are undefined. */
+int filc_asprintf_adopt(int n)
+{
+    char *g, *d;
+    void *pl, *strp;
+    if (!filc_asp_on)
+        return n;
+    filc_asp_on = 0;
+    if (n < 0)
+        return n;
+    pl = filc_asp_cap;
+    strp = filc_asp_ptr;
+    g = *(char **)strp;
+    if (!g)
+        return n;
+    d = filc_malloc((size_t)n + 1);
+    if (!d) {
+        free(g);
+        filc_panic("out of memory");
+    }
+    memcpy(d, g, (size_t)n + 1);
+    free(g);
+    filc_store_ptr(pl, strp, d, (uintptr_t)d);
+    return n;
 }
 
 /* The printed text plus its NUL must fit. vsnprintf never writes past
@@ -7682,6 +8403,21 @@ static int ent_sigaction(int sig, const struct sigaction *act,
     struct sigaction *old)
 {
     return filc_sigaction(sig, filc_call_get(0), act, filc_call_get(1), old);
+}
+
+static int ent_pselect(int nfds, fd_set *readfds, fd_set *writefds,
+    fd_set *exceptfds, const struct timespec *timeout, const sigset_t *mask)
+{
+    return filc_pselect(nfds, filc_call_get(0), readfds, filc_call_get(1),
+        writefds, filc_call_get(2), exceptfds, filc_call_get(3), timeout,
+        filc_call_get(4), mask);
+}
+
+static int ent_ppoll(struct pollfd *fds, nfds_t nfds,
+    const struct timespec *timeout, const sigset_t *mask)
+{
+    return filc_ppoll(filc_call_get(0), fds, nfds, filc_call_get(1), timeout,
+        filc_call_get(2), mask);
 }
 
 static ssize_t ent_write(int fd, const void *buf, size_t n)
@@ -9326,6 +10062,7 @@ static int ent_sscanf(const char *s, const char *fmt, ...)
     va_end(aq);
     r = vsscanf(s, fmt, ap);
     va_end(ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9340,6 +10077,7 @@ static int ent_fscanf(FILE *fp, const char *fmt, ...)
     va_end(aq);
     r = vfscanf(fp, fmt, ap);
     va_end(ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9354,6 +10092,7 @@ static int ent_scanf(const char *fmt, ...)
     va_end(aq);
     r = vscanf(fmt, ap);
     va_end(ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9364,6 +10103,7 @@ static int ent_vsscanf(const char *s, const char *fmt, va_list ap)
     filc_fmt_begin(filc_call_get(1), fmt);
     filc_vscan(filc_call_get(2), ap);
     r = vsscanf(s, fmt, ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9373,6 +10113,7 @@ static int ent_vfscanf(FILE *fp, const char *fmt, va_list ap)
     filc_fmt_begin(filc_call_get(1), fmt);
     filc_vscan(filc_call_get(2), ap);
     r = vfscanf(fp, fmt, ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9382,6 +10123,7 @@ static int ent_vscanf(const char *fmt, va_list ap)
     filc_fmt_begin(filc_call_get(0), fmt);
     filc_vscan(filc_call_get(1), ap);
     r = vscanf(fmt, ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9396,6 +10138,7 @@ static int ent_wscanf(const wchar_t *fmt, ...)
     va_end(aq);
     r = vwscanf(fmt, ap);
     va_end(ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9410,6 +10153,7 @@ static int ent_fwscanf(FILE *fp, const wchar_t *fmt, ...)
     va_end(aq);
     r = vfwscanf(fp, fmt, ap);
     va_end(ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9425,6 +10169,7 @@ static int ent_swscanf(const wchar_t *s, const wchar_t *fmt, ...)
     va_end(aq);
     r = vswscanf(s, fmt, ap);
     va_end(ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9434,6 +10179,7 @@ static int ent_vwscanf(const wchar_t *fmt, va_list ap)
     filc_wfmt_begin(filc_call_get(0), fmt);
     filc_vscan(filc_call_get(1), ap);
     r = vwscanf(fmt, ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9443,6 +10189,7 @@ static int ent_vfwscanf(FILE *fp, const wchar_t *fmt, va_list ap)
     filc_wfmt_begin(filc_call_get(1), fmt);
     filc_vscan(filc_call_get(2), ap);
     r = vfwscanf(fp, fmt, ap);
+    filc_scan_adopt(r);
     return r;
 }
 
@@ -9453,10 +10200,243 @@ static int ent_vswscanf(const wchar_t *s, const wchar_t *fmt, va_list ap)
     filc_wfmt_begin(filc_call_get(1), fmt);
     filc_vscan(filc_call_get(2), ap);
     r = vswscanf(s, fmt, ap);
+    filc_scan_adopt(r);
     return r;
 }
 
-#define FILC_NENTS 396
+static int ent_asprintf(char **strp, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    filc_fmt_indirect(1, fmt, ap, 2);
+    filc_asprintf_arm(filc_call_get(0), strp);
+    n = vasprintf(strp, fmt, ap);
+    va_end(ap);
+    return filc_asprintf_adopt(n);
+}
+
+static int ent_vasprintf(char **strp, const char *fmt, va_list ap)
+{
+    int n;
+    filc_fmt_begin(filc_call_get(1), fmt);
+    filc_vprint(filc_call_get(2), ap);
+    filc_asprintf_arm(filc_call_get(0), strp);
+    n = vasprintf(strp, fmt, ap);
+    return filc_asprintf_adopt(n);
+}
+
+static char *ent_canonicalize_file_name(const char *path)
+{
+    return filc_canonicalize_file_name(filc_call_get(0), path);
+}
+
+static int ent_mkostemp(char *template, int flags)
+{
+    return filc_mkostemp(filc_call_get(0), template, flags);
+}
+
+static int ent_mkstemps(char *template, int suffixlen)
+{
+    return filc_mkstemps(filc_call_get(0), template, suffixlen);
+}
+
+static int ent_mkostemps(char *template, int suffixlen, int flags)
+{
+    return filc_mkostemps(filc_call_get(0), template, suffixlen, flags);
+}
+
+static int ent_getlogin_r(char *buf, size_t len)
+{
+    return filc_getlogin_r(filc_call_get(0), buf, len);
+}
+
+static int ent_ttyname_r(int fd, char *buf, size_t len)
+{
+    return filc_ttyname_r(fd, filc_call_get(0), buf, len);
+}
+
+static int ent_ptsname_r(int fd, char *buf, size_t len)
+{
+    return filc_ptsname_r(fd, filc_call_get(0), buf, len);
+}
+
+static int ent_execv(const char *path, char *const *argv)
+{
+    return filc_execv(filc_call_get(0), path, filc_call_get(1), argv);
+}
+
+static int ent_execvp(const char *file, char *const *argv)
+{
+    return filc_execvp(filc_call_get(0), file, filc_call_get(1), argv);
+}
+
+static int ent_execve(const char *path, char *const *argv, char *const *envp)
+{
+    return filc_execve(filc_call_get(0), path, filc_call_get(1), argv,
+        filc_call_get(2), envp);
+}
+
+static int ent_execvpe(const char *file, char *const *argv, char *const *envp)
+{
+    return filc_execvpe(filc_call_get(0), file, filc_call_get(1), argv,
+        filc_call_get(2), envp);
+}
+
+static int ent_fexecve(int fd, char *const *argv, char *const *envp)
+{
+    return filc_fexecve(fd, filc_call_get(0), argv, filc_call_get(1), envp);
+}
+
+static int ent_execveat(int dirfd, const char *path, char *const *argv,
+    char *const *envp, int flags)
+{
+    return filc_execveat(dirfd, filc_call_get(0), path, filc_call_get(1),
+        argv, filc_call_get(2), envp, flags);
+}
+
+/* __va_arg is instrumented and reads call cap 0 as the va_list.
+ * Push a one-entry frame so the caller's argument caps stay put. */
+static void *filc_execl_va(va_list *ap, void *base)
+{
+    void *p;
+    filc_call_push();
+    filc_call_set(0, base);
+    p = va_arg(*ap, void *);
+    filc_call_pop();
+    return p;
+}
+
+/* first is argument 1. The returned cap index is the pointer after
+ * the terminating null, which is envp for execle. */
+static int filc_execl_argv(char ***out, const char *first, va_list *ap,
+    void *base)
+{
+    int n, cap, max;
+    char **argv, **grown;
+    const char *s;
+    n = 0;
+    cap = 1;
+    max = 16;
+    argv = malloc((size_t)max * sizeof(char *));
+    if (!argv)
+        filc_panic("out of memory");
+    s = first;
+    for (;;) {
+        if (!s) {
+            argv[n] = NULL;
+            *out = argv;
+            return cap + 1;
+        }
+        if (n + 1 >= max) {
+            if (max > 1000000)
+                filc_panic("out of bounds");
+            max *= 2;
+            grown = realloc(argv, (size_t)max * sizeof(char *));
+            if (!grown) {
+                free(argv);
+                filc_panic("out of memory");
+            }
+            argv = grown;
+        }
+        filc_strlen(filc_call_get(cap), s);
+        argv[n++] = (char *)s;
+        cap++;
+        s = filc_execl_va(ap, base);
+    }
+}
+
+static void *filc_execl_base(va_list *ap)
+{
+    void *base;
+    base = (void *)*ap;
+    filc_cover(base, sizeof(va_list), 0);
+    return base;
+}
+
+static int ent_execl(const char *path, const char *arg, ...)
+{
+    va_list ap;
+    char **argv;
+    void *base;
+    int r;
+    filc_strlen(filc_call_get(0), path);
+    va_start(ap, arg);
+    base = filc_execl_base(&ap);
+    filc_execl_argv(&argv, arg, &ap, base);
+    filc_uncover(base);
+    va_end(ap);
+    r = execv(path, argv);
+    free(argv);
+    return r;
+}
+
+static int ent_execlp(const char *file, const char *arg, ...)
+{
+    va_list ap;
+    char **argv;
+    void *base;
+    int r;
+    filc_strlen(filc_call_get(0), file);
+    va_start(ap, arg);
+    base = filc_execl_base(&ap);
+    filc_execl_argv(&argv, arg, &ap, base);
+    filc_uncover(base);
+    va_end(ap);
+    r = execvp(file, argv);
+    free(argv);
+    return r;
+}
+
+static int ent_execle(const char *path, const char *arg, ...)
+{
+    va_list ap;
+    char **argv;
+    char **envp;
+    void *base;
+    int env_cap, r;
+    filc_strlen(filc_call_get(0), path);
+    va_start(ap, arg);
+    base = filc_execl_base(&ap);
+    env_cap = filc_execl_argv(&argv, arg, &ap, base);
+    envp = filc_execl_va(&ap, base);
+    filc_uncover(base);
+    va_end(ap);
+    filc_cstr_array(filc_call_get(env_cap), envp, 1);
+    r = execve(path, argv, envp);
+    free(argv);
+    return r;
+}
+
+static int ent_system(const char *cmd)
+{
+    return filc_system(filc_call_get(0), cmd);
+}
+
+static FILE *ent_popen(const char *cmd, const char *mode)
+{
+    return filc_popen(filc_call_get(0), cmd, filc_call_get(1), mode);
+}
+
+static int ent_posix_spawn(pid_t *pid, const char *path,
+    const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
+    char *const *argv, char *const *envp)
+{
+    return filc_posix_spawn(filc_call_get(0), pid, filc_call_get(1), path,
+        filc_call_get(2), fa, filc_call_get(3), attr, filc_call_get(4), argv,
+        filc_call_get(5), envp);
+}
+
+static int ent_posix_spawnp(pid_t *pid, const char *file,
+    const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
+    char *const *argv, char *const *envp)
+{
+    return filc_posix_spawnp(filc_call_get(0), pid, filc_call_get(1), file,
+        filc_call_get(2), fa, filc_call_get(3), attr, filc_call_get(4), argv,
+        filc_call_get(5), envp);
+}
+
+#define FILC_NENTS 420
 static struct {
     const char *name;
     void *real;
@@ -9896,6 +10876,30 @@ static void filc_resolve_libc(void)
     filc_ents[393].name = "posix_memalign"; filc_ents[393].entry = (void *)ent_posix_memalign;
     filc_ents[394].name = "getentropy"; filc_ents[394].entry = (void *)ent_getentropy;
     filc_ents[395].name = "sigaction"; filc_ents[395].entry = (void *)ent_sigaction;
+    filc_ents[396].name = "pselect"; filc_ents[396].entry = (void *)ent_pselect;
+    filc_ents[397].name = "ppoll"; filc_ents[397].entry = (void *)ent_ppoll;
+    filc_ents[398].name = "asprintf"; filc_ents[398].entry = (void *)ent_asprintf;
+    filc_ents[399].name = "vasprintf"; filc_ents[399].entry = (void *)ent_vasprintf;
+    filc_ents[400].name = "canonicalize_file_name"; filc_ents[400].entry = (void *)ent_canonicalize_file_name;
+    filc_ents[401].name = "mkostemp"; filc_ents[401].entry = (void *)ent_mkostemp;
+    filc_ents[402].name = "mkstemps"; filc_ents[402].entry = (void *)ent_mkstemps;
+    filc_ents[403].name = "mkostemps"; filc_ents[403].entry = (void *)ent_mkostemps;
+    filc_ents[404].name = "getlogin_r"; filc_ents[404].entry = (void *)ent_getlogin_r;
+    filc_ents[405].name = "ttyname_r"; filc_ents[405].entry = (void *)ent_ttyname_r;
+    filc_ents[406].name = "ptsname_r"; filc_ents[406].entry = (void *)ent_ptsname_r;
+    filc_ents[407].name = "execv"; filc_ents[407].entry = (void *)ent_execv;
+    filc_ents[408].name = "execvp"; filc_ents[408].entry = (void *)ent_execvp;
+    filc_ents[409].name = "execve"; filc_ents[409].entry = (void *)ent_execve;
+    filc_ents[410].name = "execvpe"; filc_ents[410].entry = (void *)ent_execvpe;
+    filc_ents[411].name = "fexecve"; filc_ents[411].entry = (void *)ent_fexecve;
+    filc_ents[412].name = "execveat"; filc_ents[412].entry = (void *)ent_execveat;
+    filc_ents[413].name = "execl"; filc_ents[413].entry = (void *)ent_execl;
+    filc_ents[414].name = "execlp"; filc_ents[414].entry = (void *)ent_execlp;
+    filc_ents[415].name = "execle"; filc_ents[415].entry = (void *)ent_execle;
+    filc_ents[416].name = "system"; filc_ents[416].entry = (void *)ent_system;
+    filc_ents[417].name = "popen"; filc_ents[417].entry = (void *)ent_popen;
+    filc_ents[418].name = "posix_spawn"; filc_ents[418].entry = (void *)ent_posix_spawn;
+    filc_ents[419].name = "posix_spawnp"; filc_ents[419].entry = (void *)ent_posix_spawnp;
     real_longjmp = (filc_lj_fn)dlsym(RTLD_DEFAULT, "longjmp");
     real__longjmp = (filc_lj_fn)dlsym(RTLD_DEFAULT, "_longjmp");
     real_siglongjmp = (filc_lj_fn)dlsym(RTLD_DEFAULT, "siglongjmp");

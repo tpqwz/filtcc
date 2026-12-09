@@ -54,14 +54,14 @@ $(Nat)COMMON_O += runmain.o tcov.o
 # -filc runtime is x86_64 System V Linux. T is x86_64 there. macOS is
 # x86_64-osx and Windows is x86_64-win32, so those builds stay plain.
 ifeq ($(X)$(T),x86_64)
-COMMON_O += filc_rt.o
+COMMON_O += filc_rt.o filc_host.o
 endif
 $(Cbt)COMMON_O += bt-exe.o bt-log.o
 $(Cbt)WIN_O += bt-dll.o
 $(Cbc)COMMON_O += bcheck.o bcheck_run.o
 
 # not in libtcc1.a
-EXTRA_O = runmain.o bt-exe.o bt-dll.o bt-log.o bcheck.o bcheck_run.o filc_rt.o
+EXTRA_O = runmain.o bt-exe.o bt-dll.o bt-log.o bcheck.o bcheck_run.o filc_rt.o filc_host.o
 
 OBJ-i386 = $(I386_O) pic86.o $(LIN_O)
 OBJ-x86_64 = $(X86_64_O) va_list.o $(LIN_O)

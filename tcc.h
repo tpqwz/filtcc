@@ -23,7 +23,7 @@
 
 /* Fil-TCC release. TCC_VERSION stays the TinyCC base (0.9.28rc).
  * tcc -dumpversion prints only that base. tcc -v also prints this. */
-#define FILTCC_VERSION "0.1.0"
+#define FILTCC_VERSION "0.2.0"
 
 #define _GNU_SOURCE
 #define _DARWIN_C_SOURCE

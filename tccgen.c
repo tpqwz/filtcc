@@ -1214,6 +1214,10 @@ static int filc_n_arg_temps;
 static int filc_arg_temps[16];
 /* Byte count of an alloca(), saved across gfunc_call. 0 if this call is not alloca. */
 static int filc_alloca_size_slot;
+/* Set when a direct scanf call must adopt %m strings after libc returns. */
+static int filc_scan_adopt_pending;
+/* Set when a direct asprintf must copy the glibc buffer after it returns. */
+static int filc_asprintf_pending;
 
 #ifdef TCC_TARGET_X86_64
 ST_FUNC int gfunc_arg_inreg(CType *ty, int *ireg, int *sreg);
@@ -2796,6 +2800,7 @@ static void filc_emit_scan(int src_i, int fmt_i, int dest0, int nb, int wide)
     }
     vpush_helper_func(TOK_filc_scan_end);
     gfunc_call(0);
+    filc_scan_adopt_pending = 1;
 }
 
 /* Format was recorded by filc_fmt_begin. ap_i is the va_list argument. */
@@ -2805,6 +2810,7 @@ static void filc_emit_vscan(int ap_i)
     filc_push_ival(ap_i);
     filc_finish_intercept(TOK_filc_vscan, 2);
     gfunc_call(2);
+    filc_scan_adopt_pending = 1;
 }
 
 /* printf family, stdio passthroughs, and mmap. Returns 1 if rewritten.
@@ -3177,6 +3183,28 @@ static int filc_try_stdio(const char *name, int *pnb, Sym *sym)
         tok = TOK_filc_vsnprintf;
         has_sz = 1;
         sz = 1;
+    } else if (!strcmp(name, "asprintf") && nb >= 2 && sym) {
+        filc_spill_call(nb);
+        filc_emit_fmt(1, 2, nb, 0, 0);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_asprintf_arm, 2);
+        gfunc_call(2);
+        filc_repush(sym, nb);
+        *pnb = nb;
+        filc_asprintf_pending = 1;
+        return 1;
+    } else if (!strcmp(name, "vasprintf") && nb == 3 && sym) {
+        filc_spill_call(nb);
+        filc_emit_fmt(1, 0, nb, 1, 0);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_asprintf_arm, 2);
+        gfunc_call(2);
+        filc_repush(sym, nb);
+        *pnb = nb;
+        filc_asprintf_pending = 1;
+        return 1;
     } else {
         return 0;
     }
@@ -4788,6 +4816,175 @@ static int filc_intercept(const char *name, int *pnb, int ret_ptr)
         *pnb = 2;
         return 1;
     }
+    /* mkostemp[2] == 'o'. mkstemps[2] == 's'. Both write the template. */
+    if ((!strcmp(name, "mkostemp") || !strcmp(name, "mkstemps")) && nb == 2) {
+        tok = name[2] == 'o' ? TOK_filc_mkostemp : TOK_filc_mkstemps;
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_push_ival(1);
+        filc_finish_intercept(tok, 3);
+        *pnb = 3;
+        return 1;
+    }
+    if (!strcmp(name, "mkostemps") && nb == 3) {
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_push_ival(1);
+        filc_push_ival(2);
+        filc_finish_intercept(TOK_filc_mkostemps, 4);
+        *pnb = 4;
+        return 1;
+    }
+    if (!strcmp(name, "getlogin_r") && nb == 2) {
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_push_ival(1);
+        filc_finish_intercept(TOK_filc_getlogin_r, 3);
+        *pnb = 3;
+        return 1;
+    }
+    /* ttyname_r[0] == 't'. ptsname_r[0] == 'p'. The fd is not a cap. */
+    if ((!strcmp(name, "ttyname_r") || !strcmp(name, "ptsname_r")) && nb == 3) {
+        tok = name[0] == 't' ? TOK_filc_ttyname_r : TOK_filc_ptsname_r;
+        filc_spill_call(nb);
+        filc_push_ival(0);
+        filc_push_caparg(1);
+        filc_push_ival(1);
+        filc_push_ival(2);
+        filc_finish_intercept(tok, 4);
+        *pnb = 4;
+        return 1;
+    }
+    /* execv[5] == 0. execvp[5] == 'p'. Both take a path and an argv. */
+    if ((!strcmp(name, "execv") || !strcmp(name, "execvp")) && nb == 2) {
+        tok = name[5] == 'p' ? TOK_filc_execvp : TOK_filc_execv;
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_push_caparg(1);
+        filc_push_ival(1);
+        filc_finish_intercept(tok, 4);
+        *pnb = 4;
+        return 1;
+    }
+    /* execve[5] == 'e'. execvpe[5] == 'p'. envp may be null. */
+    if ((!strcmp(name, "execve") || !strcmp(name, "execvpe")) && nb == 3) {
+        tok = name[5] == 'p' ? TOK_filc_execvpe : TOK_filc_execve;
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_push_caparg(1);
+        filc_push_ival(1);
+        filc_push_caparg(2);
+        filc_push_ival(2);
+        filc_finish_intercept(tok, 6);
+        *pnb = 6;
+        return 1;
+    }
+    if (!strcmp(name, "fexecve") && nb == 3) {
+        filc_spill_call(nb);
+        filc_push_ival(0);
+        filc_push_caparg(1);
+        filc_push_ival(1);
+        filc_push_caparg(2);
+        filc_push_ival(2);
+        filc_finish_intercept(TOK_filc_fexecve, 5);
+        *pnb = 5;
+        return 1;
+    }
+    if (!strcmp(name, "execveat") && nb == 5) {
+        filc_spill_call(nb);
+        filc_push_ival(0);
+        filc_push_caparg(1);
+        filc_push_ival(1);
+        filc_push_caparg(2);
+        filc_push_ival(2);
+        filc_push_caparg(3);
+        filc_push_ival(3);
+        filc_push_ival(4);
+        filc_finish_intercept(TOK_filc_execveat, 8);
+        *pnb = 8;
+        return 1;
+    }
+    /* Each argument is a string. A null pointer ends the list. */
+    if ((!strcmp(name, "execl") || !strcmp(name, "execlp")) && nb >= 2
+        && fn->sym) {
+        Sym *sym = fn->sym;
+        int i;
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_strlen, 2);
+        gfunc_call(2);
+        for (i = 1; i < nb; i++) {
+            filc_push_caparg(i);
+            filc_push_ival(i);
+            filc_finish_intercept(TOK_filc_strlen_or_null, 2);
+            gfunc_call(2);
+        }
+        filc_repush(sym, nb);
+        *pnb = nb;
+        return 1;
+    }
+    /* The last argument is envp. The ones before it are the list. */
+    if (!strcmp(name, "execle") && nb >= 3 && fn->sym) {
+        Sym *sym = fn->sym;
+        int i;
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_strlen, 2);
+        gfunc_call(2);
+        for (i = 1; i < nb - 1; i++) {
+            filc_push_caparg(i);
+            filc_push_ival(i);
+            filc_finish_intercept(TOK_filc_strlen_or_null, 2);
+            gfunc_call(2);
+        }
+        filc_push_caparg(nb - 1);
+        filc_push_ival(nb - 1);
+        vpushi(1);
+        filc_finish_intercept(TOK_filc_check_cstrs, 3);
+        gfunc_call(3);
+        filc_repush(sym, nb);
+        *pnb = nb;
+        return 1;
+    }
+    if (!strcmp(name, "system") && nb == 1) {
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_system, 2);
+        *pnb = 2;
+        return 1;
+    }
+    if (!strcmp(name, "popen") && nb == 2) {
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_push_caparg(1);
+        filc_push_ival(1);
+        filc_finish_intercept(TOK_filc_popen, 4);
+        *pnb = 4;
+        return 1;
+    }
+    /* posix_spawnp[11] == 'p'. posix_spawn[11] == 0. Six pointers. */
+    if ((!strcmp(name, "posix_spawn") || !strcmp(name, "posix_spawnp"))
+        && nb == 6) {
+        int i;
+        tok = name[11] == 'p' ? TOK_filc_posix_spawnp : TOK_filc_posix_spawn;
+        filc_spill_call(nb);
+        for (i = 0; i < nb; i++) {
+            filc_push_caparg(i);
+            filc_push_ival(i);
+        }
+        filc_finish_intercept(tok, nb * 2);
+        *pnb = nb * 2;
+        return 1;
+    }
     if ((!strcmp(name, "readv") || !strcmp(name, "writev")) && nb == 3) {
         tok = name[0] == 'r' ? TOK_filc_readv : TOK_filc_writev;
         filc_spill_call(nb);
@@ -5008,6 +5205,36 @@ static int filc_intercept(const char *name, int *pnb, int ret_ptr)
         filc_push_ival(2);
         filc_finish_intercept(TOK_filc_sigaction, 5);
         *pnb = 5;
+        return 1;
+    }
+    if (!strcmp(name, "pselect") && nb == 6) {
+        filc_spill_call(nb);
+        filc_push_ival(0);
+        filc_push_caparg(1);
+        filc_push_ival(1);
+        filc_push_caparg(2);
+        filc_push_ival(2);
+        filc_push_caparg(3);
+        filc_push_ival(3);
+        filc_push_caparg(4);
+        filc_push_ival(4);
+        filc_push_caparg(5);
+        filc_push_ival(5);
+        filc_finish_intercept(TOK_filc_pselect, 11);
+        *pnb = 11;
+        return 1;
+    }
+    if (!strcmp(name, "ppoll") && nb == 4) {
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_push_ival(1);
+        filc_push_caparg(2);
+        filc_push_ival(2);
+        filc_push_caparg(3);
+        filc_push_ival(3);
+        filc_finish_intercept(TOK_filc_ppoll, 7);
+        *pnb = 7;
         return 1;
     }
     if (!strcmp(name, "readlinkat") && nb == 4) {
@@ -5245,6 +5472,15 @@ static int filc_intercept(const char *name, int *pnb, int ret_ptr)
         filc_push_ival(1);
         filc_finish_intercept(TOK_filc_realpath, 4);
         *pnb = 4;
+        filc_ret_mode = FILC_RET_GET;
+        return 1;
+    }
+    if (!strcmp(name, "canonicalize_file_name") && nb == 1) {
+        filc_spill_call(nb);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_canonicalize_file_name, 2);
+        *pnb = 2;
         filc_ret_mode = FILC_RET_GET;
         return 1;
     }
@@ -5629,23 +5865,28 @@ static void filc_prepare_call(int *pnb, int ret_bt, int sret_cap)
     direct = (fn->r & VT_SYM) && fn->sym && !(fn->r & VT_LVAL);
     if (direct)
         name = get_tok_str(fn->sym->v, NULL);
-    if (direct && name && filc_try_setjmp(name, nb))
-        return;
-    if (direct && name && filc_try_longjmp(fn, name, nb))
-        return;
-    if (direct && name && filc_try_alloca(name, nb))
-        return;
-    if (direct && filc_is_yolo(name)) {
-        if (ret_ptr)
-            filc_ret_mode = FILC_RET_NULL;
-        return;
-    }
-    if (direct && filc_intercept(name, pnb, ret_ptr))
-        return;
-    if (direct && name && filc_is_unchecked(name)) {
-        filc_emit_unchecked(name, nb);
-        *pnb = 1;
-        return;
+    /* -nostdlib is how a libc is compiled. Its own strlen, malloc,
+     * and fork must stay its own functions. Loads and stores are
+     * still checked. */
+    if (!tcc_state->nostdlib) {
+        if (direct && name && filc_try_setjmp(name, nb))
+            return;
+        if (direct && name && filc_try_longjmp(fn, name, nb))
+            return;
+        if (direct && name && filc_try_alloca(name, nb))
+            return;
+        if (direct && filc_is_yolo(name)) {
+            if (ret_ptr)
+                filc_ret_mode = FILC_RET_NULL;
+            return;
+        }
+        if (direct && filc_intercept(name, pnb, ret_ptr))
+            return;
+        if (direct && name && filc_is_unchecked(name)) {
+            filc_emit_unchecked(name, nb);
+            *pnb = 1;
+            return;
+        }
     }
     if (!direct)
         filc_check_indirect(nb);
@@ -5676,6 +5917,26 @@ static int filc_ret_keepable(int t)
     }
 }
 
+/* Spill the int return, pass it to tok, and reload it. The helper
+ * returns that count unchanged. gfunc_call wants the function under
+ * the argument. */
+static void filc_emit_adopt_ret(int ret_reg, int two, int tok)
+{
+    int slot;
+    CType ty;
+    if (ret_reg < 0 || two)
+        return;
+    slot = filc_slot_for(VT_INT);
+    filc_store_reg(ret_reg, VT_INT, slot);
+    ty.t = VT_INT;
+    ty.ref = NULL;
+    vset(&ty, VT_LOCAL | VT_LVAL, slot);
+    vpush_helper_func(tok);
+    vrott(2);
+    gfunc_call(1);
+    filc_load_reg(ret_reg, VT_INT, slot);
+}
+
 static void filc_after_call(int ret_reg, int ret_type)
 {
     int ival = 0, ival2 = 0;
@@ -5689,6 +5950,14 @@ static void filc_after_call(int ret_reg, int ret_type)
     if (alloca_sz)
         filc_alloca_size_slot = 0;
     two = (ret_type & VT_BTYPE) == VT_QLONG || (ret_type & VT_BTYPE) == VT_QFLOAT;
+    if (filc_scan_adopt_pending) {
+        filc_scan_adopt_pending = 0;
+        filc_emit_adopt_ret(ret_reg, two, TOK_filc_scan_adopt);
+    }
+    if (filc_asprintf_pending) {
+        filc_asprintf_pending = 0;
+        filc_emit_adopt_ret(ret_reg, two, TOK_filc_asprintf_adopt);
+    }
     keep = !two && ret_reg >= 0;
     r2 = VT_CONST;
     half = VT_LLONG;

@@ -1889,6 +1889,14 @@ ST_FUNC void tcc_add_runtime(TCCState *s1)
         if (s1->output_type != TCC_OUTPUT_MEMORY)
             tccelf_add_crtend(s1);
 #endif
+    } else if (s1->filc) {
+        /* A libc compiled with -filc brings its own crt and its own
+         * malloc. filc_host.o satisfies the runtime's pthread and
+         * libc names so host libc is not on this link. */
+        tcc_add_support(s1, "filc_rt.o");
+        tcc_add_support(s1, "filc_host.o");
+        if (TCC_LIBTCC1[0])
+            tcc_add_support(s1, "libtcc1-filc.a");
     }
 }
 #endif /* ndef TCC_TARGET_PE */
