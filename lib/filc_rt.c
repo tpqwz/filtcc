@@ -5881,14 +5881,18 @@ static char *filc_env_get(void *lower, const char *name, int secure)
 int *__errno_location(void)
 {
     static int *(*real)(void);
+    static int looked;
+    static __thread int local;
     int *p;
 
-    if (!real) {
+    /* Hosted -filc uses the host libc errno. Nostdlib has no next
+     * definition, so the weak dlsym returns null and this thread keeps
+     * its own int. */
+    if (!looked) {
+        looked = 1;
         real = (int *(*)(void))dlsym(RTLD_NEXT, "__errno_location");
-        if (!real)
-            abort();
     }
-    p = real();
+    p = real ? real() : &local;
     if (filc_in_errno)
         return p;
     filc_in_errno = 1;

@@ -108,7 +108,7 @@ $(TOP)/filc_crt.a : $(TOP)/filc_crt1.o $(TCC)
 
 # Member names stay under the 16-byte ar limit. One ar invocation
 # keeps every member; tcc -ar rcs of a single file replaces the archive.
-LIBC_NAMES = strlen memcpy memmove memset memcmp write exit malloc free calloc realloc open read close lseek
+LIBC_NAMES = strlen memcpy memmove memset memcmp write exit malloc free calloc realloc open read close lseek strcmp strncmp strcpy strncpy strchr strrchr strcat strncat strdup memchr strstr strspn strcspn strpbrk strtok strtok_r
 LIBC_OBJS = $(addprefix $(TOP)/lc_,$(addsuffix .o,$(LIBC_NAMES)))
 $(TOP)/filc_libc.a : filc_libc.c $(TCC)
 	$Srm -f $@ $(LIBC_OBJS)

@@ -31,13 +31,57 @@ runs once.
 `filc_libc.a` is compiled with `-filc` and supplies `malloc`,
 `free`, `calloc`, `realloc`, `strlen`, `memcpy`, `memmove`,
 `memset`, `memcmp`, `write`, `open`, `read`, `close`, `lseek`,
-and `exit` when the program does not define them. `open`, `read`,
-`close`, and `lseek` return the kernel result. A missing file is
-`-2`. They do not set `errno`. `read` of 8 bytes from a 4-byte
+`strcmp`, `strncmp`, `strcpy`, `strncpy`, `strchr`, `strrchr`,
+`strcat`, `strncat`, `strdup`, `memchr`, `strstr`, `strspn`,
+`strcspn`, `strpbrk`, `strtok`, `strtok_r`, and `exit` when the
+program does not define them. `open`, `read`,
+`close`, `lseek`, and `write` return the kernel result. A missing
+file is `-2`. A negative result also sets `errno` to the positive
+code. Success leaves `errno` alone. Each thread has its own
+`errno`. A byte past that int aborts with size=1.
+`tests/filc/libc_errno_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `errno`. `read` of 8 bytes from a 4-byte
 object aborts with size=1. A path with no NUL aborts with size=1.
 A null path panics `null capability`. `tests/filc/libc_io_ok.c`
-creates a file, reads it back, and prints `hi`. The checks are
-inside the libc bodies. The runtime's own `open`, `read`, `close`,
+creates a file, reads it back, and prints `hi`. `strcmp`,
+`strncmp`, `strcpy`, `strncpy`, `strchr`, and `strrchr` walk one
+byte at a time and do not set `errno`. `strncpy` stops at the
+source NUL and pads the rest. `strcpy` does not accept overlap.
+A pointer from `strchr` or `strrchr` keeps the source object, so
+the byte before the match can be read. `strcmp` of a 4-byte
+object with no NUL aborts with size=1. `strcpy` of `hello` into
+a 4-byte object aborts with size=1. `strchr` for a missing
+character in a 4-byte object with no NUL aborts with size=1. A
+null `strcmp` argument panics `null capability`.
+`tests/filc/libc_str_ok.c` prints `ok`. `strcat` and `strncat`
+return the destination. `strncat` copies at most the given count,
+writes a NUL, and a count of 0 does not read the source.
+`strdup` returns a new object; freeing the source leaves the copy
+intact. `strcat` of `hello` onto a 4-byte `ab` aborts with
+size=1. `strdup` of a 4-byte object with no NUL aborts with
+size=1. A null `strcat` destination panics `null capability`.
+`tests/filc/libc_cat_ok.c` prints `ok`. `memchr` with a count
+of 0 does not read, including a null pointer. An empty `strstr`
+needle returns the haystack. `strspn` and `strcspn` return a
+length. A pointer from `memchr`, `strstr`, or `strpbrk` keeps
+the source object. `memchr` of 8 bytes in a 4-byte object aborts
+with size=1. `strstr` and `strspn` of a 4-byte object with no
+NUL abort with size=1. An unterminated accept set aborts with
+size=1. A null `strstr` haystack panics `null capability`.
+`tests/filc/libc_span_ok.c` prints `ok`. `strtok` keeps one
+static position. A null string continues there, and the first
+such call returns null. Leading delimiters are skipped. The
+separator is overwritten with a NUL. A later token keeps the
+whole string, so the byte before it can be read. A new string
+replaces the saved one. A 4-byte string with no NUL aborts with
+size=1. An unterminated delimiter aborts with size=1. A null
+delimiter panics `null capability`. A string literal panics
+`write to read-only`. `tests/filc/libc_tok_ok.c` prints `ok`.
+`strtok_r` takes the caller's save pointer, so two splits stay
+independent of each other and of `strtok`. The save slot is one
+pointer. A 4-byte slot aborts with size=8. A null save pointer
+panics `null capability`. `tests/filc/libc_tokr_ok.c` prints `ok`.
+The checks are inside the libc bodies. The runtime's own `open`, `read`, `close`,
 and `lseek` are `filc_host_*`. Hosted `-filc` links `filc_ioglue.o`,
 which calls the host libc. A program that
 defines `malloc` keeps its own. Calls are not rewritten to host
