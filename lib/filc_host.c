@@ -12,63 +12,6 @@ long filc_syscall(long n, long a, long b, long c, long d, long e, long f);
 
 int stderr, stdin, stdout;
 
-__attribute__((weak)) void *memcpy(void *d, const void *s, unsigned long n)
-{
-    unsigned char *dd = d;
-    const unsigned char *ss = s;
-    unsigned long i;
-    for (i = 0; i < n; i++)
-        dd[i] = ss[i];
-    return d;
-}
-
-__attribute__((weak)) void *memmove(void *d, const void *s, unsigned long n)
-{
-    unsigned char *dd = d;
-    const unsigned char *ss = s;
-    unsigned long i;
-    if (dd == ss || n == 0)
-        return d;
-    if (dd < ss) {
-        for (i = 0; i < n; i++)
-            dd[i] = ss[i];
-    } else {
-        for (i = n; i > 0; i--)
-            dd[i - 1] = ss[i - 1];
-    }
-    return d;
-}
-
-__attribute__((weak)) void *memset(void *d, int c, unsigned long n)
-{
-    unsigned char *dd = d;
-    unsigned long i;
-    for (i = 0; i < n; i++)
-        dd[i] = (unsigned char)c;
-    return d;
-}
-
-__attribute__((weak)) int memcmp(const void *a, const void *b, unsigned long n)
-{
-    const unsigned char *aa = a, *bb = b;
-    unsigned long i;
-    for (i = 0; i < n; i++) {
-        if (aa[i] != bb[i])
-            return (int)aa[i] - (int)bb[i];
-    }
-    return 0;
-}
-
-__attribute__((weak)) unsigned long strlen(const char *s)
-{
-    unsigned long n = 0;
-    if (!s)
-        return 0;
-    while (s[n])
-        n++;
-    return n;
-}
-
 static void host_write(const char *s, unsigned long n)
 {
     filc_syscall(1, 2, (long)s, (long)n, 0, 0, 0);
@@ -76,7 +19,12 @@ static void host_write(const char *s, unsigned long n)
 
 static void host_puts(const char *s)
 {
-    host_write(s, strlen(s));
+    unsigned long n = 0;
+    if (!s)
+        s = "(null)";
+    while (s[n])
+        n++;
+    host_write(s, n);
 }
 
 static void host_hex(unsigned long v)
@@ -152,13 +100,6 @@ void abort(void)
         ;
 }
 
-__attribute__((weak)) void exit(int code)
-{
-    filc_syscall(231, code, 0, 0, 0, 0, 0);
-    for (;;)
-        ;
-}
-
 int pthread_once(volatile int *once, void (*fn)(void))
 {
     if (!once || *once)
@@ -166,30 +107,6 @@ int pthread_once(volatile int *once, void (*fn)(void))
     *once = 1;
     if (fn)
         fn();
-    return 0;
-}
-
-static int host_depth;
-
-int pthread_mutex_lock(void *m)
-{
-    (void)m;
-    host_depth++;
-    return 0;
-}
-
-int pthread_mutex_unlock(void *m)
-{
-    (void)m;
-    if (host_depth)
-        host_depth--;
-    return 0;
-}
-
-int pthread_mutex_init(void *m, const void *a)
-{
-    (void)m;
-    (void)a;
     return 0;
 }
 
@@ -218,11 +135,6 @@ int pthread_sigmask(int how, const void *set, void *old)
     (void)set;
     (void)old;
     return 0;
-}
-
-unsigned long pthread_self(void)
-{
-    return 1;
 }
 
 int pthread_getattr_np(unsigned long thread, void *attr)
@@ -266,10 +178,77 @@ int sigaction(int sig, const void *act, void *old)
     return -1;
 }
 
-void *dlsym(void *handle, const char *name)
+/* Runtime calls filc_host_dl*. Public dlopen, dlsym, dlclose, and
+ * dlerror come from filc_libdl.a. The other dl* names stay here. */
+void *filc_host_dlopen(const char *file, int flags)
+{
+    (void)file;
+    (void)flags;
+    return 0;
+}
+
+void *filc_host_dlsym(void *handle, const char *name)
 {
     (void)handle;
     (void)name;
+    return 0;
+}
+
+int filc_host_dlclose(void *handle)
+{
+    (void)handle;
+    return 0;
+}
+
+char *filc_host_dlerror(void)
+{
+    return 0;
+}
+
+void *filc_host_dlmopen(long lmid, const char *file, int flags)
+{
+    (void)lmid;
+    (void)file;
+    (void)flags;
+    return 0;
+}
+
+void *filc_host_dlvsym(void *handle, const char *name, const char *version)
+{
+    (void)handle;
+    (void)name;
+    (void)version;
+    return 0;
+}
+
+int filc_host_dladdr(const void *addr, void *info)
+{
+    (void)addr;
+    (void)info;
+    return 0;
+}
+
+int filc_host_dladdr1(const void *addr, void *info, void **extra, int flags)
+{
+    (void)addr;
+    (void)info;
+    (void)extra;
+    (void)flags;
+    return 0;
+}
+
+int filc_host_dlinfo(void *handle, int request, void *info)
+{
+    (void)handle;
+    (void)request;
+    (void)info;
+    return 0;
+}
+
+int filc_host_dl_iterate_phdr(void *cb, void *data)
+{
+    (void)cb;
+    (void)data;
     return 0;
 }
 
@@ -321,18 +300,14 @@ long clearerr_unlocked(void) { return 0; }
 long clock_getres(void) { return 0; }
 long clock_gettime(void) { return 0; }
 long clock_nanosleep(void) { return 0; }
-long close(void) { return 0; }
 long confstr(void) { return 0; }
 long ctime(void) { return 0; }
 long ctime_r(void) { return 0; }
 long dl_iterate_phdr(void) { return 0; }
 long dladdr(void) { return 0; }
 long dladdr1(void) { return 0; }
-long dlclose(void) { return 0; }
-long dlerror(void) { return 0; }
 long dlinfo(void) { return 0; }
 long dlmopen(void) { return 0; }
-long dlopen(void) { return 0; }
 long dlvsym(void) { return 0; }
 long execv(void) { return 0; }
 long execve(void) { return 0; }
@@ -433,7 +408,6 @@ long link(void) { return 0; }
 long linkat(void) { return 0; }
 long localtime(void) { return 0; }
 long localtime_r(void) { return 0; }
-long lseek(void) { return 0; }
 long lstat(void) { return 0; }
 long mblen(void) { return 0; }
 long mbrlen(void) { return 0; }
@@ -456,7 +430,6 @@ long mmap(void) { return 0; }
 long mprotect(void) { return 0; }
 long munmap(void) { return 0; }
 long nanosleep(void) { return 0; }
-long open(void) { return 0; }
 long openat(void) { return 0; }
 long perror(void) { return 0; }
 long pipe(void) { return 0; }
@@ -480,7 +453,6 @@ long putwchar(void) { return 0; }
 long pwrite(void) { return 0; }
 long pwritev(void) { return 0; }
 long qsort(void) { return 0; }
-long read(void) { return 0; }
 long readlink(void) { return 0; }
 long readlinkat(void) { return 0; }
 long readv(void) { return 0; }
@@ -596,8 +568,4 @@ long wmemcmp(void) { return 0; }
 long wmemcpy(void) { return 0; }
 long wmemmove(void) { return 0; }
 long wmemset(void) { return 0; }
-__attribute__((weak)) long write(int fd, const void *buf, unsigned long n)
-{
-    return filc_syscall(1, fd, (long)buf, (long)n, 0, 0, 0);
-}
 long writev(void) { return 0; }

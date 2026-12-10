@@ -1,4 +1,4 @@
-# Fil-TCC 0.2.0
+# Fil-TCC 0.2.1
 
 Fil-TCC is [TinyCC](https://github.com/TinyCC/tinycc) plus an optional
 `-filc` memory-safety mode. The mode is off unless you pass `-filc`.
@@ -11,30 +11,93 @@ This is not the [Fil-C](https://github.com/pizlonator/fil-c) compiler.
 Fil-C is a clang/LLVM toolchain that recompiles libc. Fil-TCC's
 destination is libc, libdl, libpthread, the C startup files,
 programs, kernels, and desktops compiled with `-filc`, so the checks
-sit inside that code. Release 0.2.0 has the compiler and a
-freestanding link. The full libc and the startup files come next.
+sit inside that code. Release 0.2.1 has the compiler, a
+freestanding link, a startup file, constructors, a small libc, a
+small libdl, and a small libpthread compiled with `-filc`. A full
+libc comes next.
 Ordinary `-filc` links the host copies. `lib/filc_rt.c` is compiled
 without `-filc`.
 
-`-filc -nostdlib` is the start of that libc. The trusted runtime and
-the checked helpers are still linked. Host crt and host libc are not.
-`filc_host.o` supplies the pthread and libc names the runtime still
-uses, so the program's own `malloc` is the one that runs. Calls are
-not rewritten to host wrappers. Loads and stores are still checked.
-`filc_syscall` is the kernel entry. `filc_malloc` mints an object
-whose pointer is the lower. `tests/filc/mini_libc.c` defines `malloc`,
-fills a 4-byte object, and prints `hi`.
+`-filc -nostdlib` is the start of that libc. The trusted runtime,
+the checked helpers, and `filc_crt.a` are linked. Host crt and host
+libc are not. `filc_crt.a` supplies `_start` when the program does
+not: it aligns the stack, runs `.preinit_array` and `.init_array`,
+and calls `main(argc, argv, envp)`. `main` covers `argv`, `envp`,
+and each string. A program that defines `_start` keeps that entry
+and does not run the arrays. `.fini_array` runs from `exit`,
+including when `main` returns. A destructor that calls `exit`
+runs once.
+`filc_host.o` supplies the libc names the runtime still uses.
+`filc_libc.a` is compiled with `-filc` and supplies `malloc`,
+`free`, `calloc`, `realloc`, `strlen`, `memcpy`, `memmove`,
+`memset`, `memcmp`, `write`, `open`, `read`, `close`, `lseek`,
+and `exit` when the program does not define them. `open`, `read`,
+`close`, and `lseek` return the kernel result. A missing file is
+`-2`. They do not set `errno`. `read` of 8 bytes from a 4-byte
+object aborts with size=1. A path with no NUL aborts with size=1.
+A null path panics `null capability`. `tests/filc/libc_io_ok.c`
+creates a file, reads it back, and prints `hi`. The checks are
+inside the libc bodies. The runtime's own `open`, `read`, `close`,
+and `lseek` are `filc_host_*`. Hosted `-filc` links `filc_ioglue.o`,
+which calls the host libc. A program that
+defines `malloc` keeps its own. Calls are not rewritten to host
+wrappers. Loads and stores are still checked. `filc_syscall` is the
+kernel entry. `filc_malloc` mints an object whose pointer is the
+lower. `tests/filc/mini_libc.c` defines `malloc`, fills a 4-byte
+object, and prints `hi`. `tests/filc/libc_ok.c` uses the small libc
+and prints `hi`. `tests/filc/ctor_ok.c` prints `MDC`: two
+constructors, then `main`, then two destructors in reverse.
+`filc_libdl.a` is compiled with `-filc` and supplies `dlopen`,
+`dlsym`, `dlclose`, and `dlerror` together, as one archive member.
+`filc_so.o` is the loader. It is compiled without `-filc` and
+linked into every `-filc -nostdlib` program. It loads one x86_64
+`ET_DYN` with a SysV hash and no `DT_NEEDED`, applies
+`R_X86_64_RELATIVE`, `R_X86_64_64`, `R_X86_64_GLOB_DAT`,
+`R_X86_64_JUMP_SLOT`, and `R_X86_64_PC32`, and binds immediately.
+`RTLD_NEXT` returns NULL. A missing file, a file that is not that
+kind of object, and an unknown symbol return NULL. `dlerror` is
+read-only. A bad or closed handle panics `bad capability`. A path
+with no NUL aborts with size=1. Build the object with
+`tcc -filc -c`, then `tcc -shared -nostdlib` without `-filc`, so
+its `filc_*` calls use this program's runtime. `tcc -filc -shared`
+links a second runtime. `tests/filc/dlns_ok.c` loads that object,
+calls `filc_dl_answer`, and prints `7`. A function there that
+writes one byte past a 4-byte local aborts with size=1. Reading
+the first byte of the function pointer aborts with size=1.
+`dlclose` unmaps the object and does not revoke a pointer already
+returned. Constructors in the object do not run. The runtime's
+own `dl*` calls are `filc_host_dl*` and return 0 on this link.
+Hosted `-filc` links `filc_dlglue.o` instead, and that calls host
+libdl.
+`filc_libpthread.a` supplies `pthread_create`, `pthread_join`,
+`pthread_self`, `pthread_mutex_init`, `pthread_mutex_lock`, and
+`pthread_mutex_unlock` together, as one archive member compiled
+with `-filc`. The clone and the futex live in `filc_thr.c`, which
+is compiled without `-filc` and is the second member. `attr` is not read. A mutex is 16
+writable bytes and is not recursive. A null thread pointer panics
+`null capability`. A start routine that is not a function panics
+`not a function`. An unknown id or a second join panics
+`bad capability`. A 4-byte mutex aborts with size=16. A 4-byte
+join slot aborts with size=8. One byte past a 4-byte local in the
+child aborts with size=1. Join unmaps the stack and the TLS block.
+The thread page stays mapped. The collector does not suspend or
+scan these threads. The runtime's own pthread calls are weak
+`filc_host_pthread*` bodies: the lock is a recursive futex,
+`pthread_sigmask` and `pthread_kill` do nothing, and `pthread_self`
+returns 1. Hosted `-filc` links `filc_ptglue.o` instead, and that
+calls host libpthread. `tests/filc/pt_ok.c` prints `7`.
+`tests/filc/pt_mu_ok.c` prints `ok`.
 
 ## Version
 
 | | |
 | --- | --- |
-| Fil-TCC | 0.2.0, git tag `v0.2.0` |
+| Fil-TCC | 0.2.1, git tag `v0.2.1` |
 | TinyCC base | 0.9.28rc |
 | Base commit | [`e23dabed154a8495f3ac1ff3cc9d04fa1c207893`](https://github.com/TinyCC/tinycc/commit/e23dabed154a8495f3ac1ff3cc9d04fa1c207893) (mob, 2026-10-16) |
 
 `tcc -dumpversion` prints `0.9.28rc`. `tcc -v` also prints
-`fil-tcc 0.2.0`. The base version is `VERSION` and, after
+`fil-tcc 0.2.1`. The base version is `VERSION` and, after
 `./configure`, `TCC_VERSION` in `config.h`. `FILTCC_VERSION` is in
 `tcc.h`.
 

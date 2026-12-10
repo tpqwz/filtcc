@@ -404,6 +404,7 @@
      DEF(TOK_filc_set_ret_at, "filc_set_ret_at")
      DEF(TOK_filc_get_ret_at, "filc_get_ret_at")
      DEF(TOK_filc_enter_main, "filc_enter_main")
+     DEF(TOK_filc_enter_envp, "filc_enter_envp")
      DEF(TOK_filc_track, "filc_track")
      DEF(TOK_filc_track_mark, "filc_track_mark")
      DEF(TOK_filc_untrack_to, "filc_untrack_to")

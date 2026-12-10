@@ -2163,6 +2163,15 @@ static void filc_func_enter(Sym *func)
                 tmp = filc_raw_slot();
                 filc_store_reg(REG_IRET, VT_PTR, tmp);
                 filc_emit_store_cap_direct(slot, s->c, FILC_KIND_SLOT, tmp);
+            } else if (is_main && seen_int && ptr_i == 1) {
+                int tmp;
+                vset(&ty, VT_LOCAL | VT_LVAL, s->c);
+                vpush_helper_func(TOK_filc_enter_envp);
+                vrott(2);
+                gfunc_call(1);
+                tmp = filc_raw_slot();
+                filc_store_reg(REG_IRET, VT_PTR, tmp);
+                filc_emit_store_cap_direct(slot, s->c, FILC_KIND_SLOT, tmp);
             } else if (!is_main) {
                 int tmp;
                 vpushi(ptr_i);

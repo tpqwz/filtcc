@@ -477,6 +477,72 @@ static void *filc_raw_realloc(void *p, size_t n)
 #define realloc filc_raw_realloc
 #define free filc_raw_free
 
+/* Same rule for the byte functions. A libc compiled with -filc
+ * defines the public names, and this file is not compiled with
+ * -filc, so it must not enter those bodies. */
+static void *filc_raw_memcpy(void *d, const void *s, size_t n)
+{
+    unsigned char *dd = d;
+    const unsigned char *ss = s;
+    size_t i;
+    for (i = 0; i < n; i++)
+        dd[i] = ss[i];
+    return d;
+}
+
+static void *filc_raw_memmove(void *d, const void *s, size_t n)
+{
+    unsigned char *dd = d;
+    const unsigned char *ss = s;
+    size_t i;
+    if (dd == ss || n == 0)
+        return d;
+    if (dd < ss) {
+        for (i = 0; i < n; i++)
+            dd[i] = ss[i];
+    } else {
+        for (i = n; i > 0; i--)
+            dd[i - 1] = ss[i - 1];
+    }
+    return d;
+}
+
+static void *filc_raw_memset(void *d, int c, size_t n)
+{
+    unsigned char *dd = d;
+    size_t i;
+    for (i = 0; i < n; i++)
+        dd[i] = (unsigned char)c;
+    return d;
+}
+
+static int filc_raw_memcmp(const void *a, const void *b, size_t n)
+{
+    const unsigned char *aa = a, *bb = b;
+    size_t i;
+    for (i = 0; i < n; i++) {
+        if (aa[i] != bb[i])
+            return (int)aa[i] - (int)bb[i];
+    }
+    return 0;
+}
+
+static size_t filc_raw_cstr(const char *s)
+{
+    size_t n = 0;
+    if (!s)
+        return 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+#define memcpy filc_raw_memcpy
+#define memmove filc_raw_memmove
+#define memset filc_raw_memset
+#define memcmp filc_raw_memcmp
+#define strlen filc_raw_cstr
+
 #define FILC_READONLY 1
 #define FILC_FUNC     2
 #define FILC_HEAP     4
@@ -650,6 +716,218 @@ static void filc_on_stw(int sig, siginfo_t *info, void *ctx)
 #endif
     filc_ack_spin(t);
 }
+
+/* Nostdlib stand-ins. A weak body stays a call, so filc_ptglue.o
+ * (hosted) replaces every one of these with glibc. These bodies must
+ * not call glibc. The lock is always recursive: filc_lock takes it
+ * again while the thread already holds it. */
+static int filc_host_cas(volatile int *p, int old, int newv)
+{
+    unsigned char ok;
+    __asm__ __volatile__(
+        "lock cmpxchgl %3, %1\n"
+        "sete %0\n"
+        : "=r"(ok), "+m"(*p), "+a"(old)
+        : "r"(newv)
+        : "memory");
+    return ok;
+}
+
+static int filc_host_tid(void)
+{
+    return (int)filc_syscall(186, 0, 0, 0, 0, 0, 0);
+}
+
+__attribute__((weak))
+int filc_host_pthread_mutex_lock(pthread_mutex_t *m)
+{
+    volatile int *owner;
+    int *depth;
+    int tid;
+    if (!m)
+        return 22;
+    owner = (volatile int *)m;
+    depth = (int *)m + 1;
+    tid = filc_host_tid();
+    for (;;) {
+        int cur = *owner;
+        if (cur == tid) {
+            (*depth)++;
+            return 0;
+        }
+        if (cur == 0 && filc_host_cas(owner, 0, tid)) {
+            *depth = 1;
+            return 0;
+        }
+        filc_syscall(202, (long)owner, 0, cur, 0, 0, 0);
+    }
+}
+
+__attribute__((weak))
+int filc_host_pthread_mutex_unlock(pthread_mutex_t *m)
+{
+    volatile int *owner;
+    int *depth;
+    if (!m)
+        return 22;
+    owner = (volatile int *)m;
+    depth = (int *)m + 1;
+    if (*owner != filc_host_tid())
+        return 1;
+    if (*depth > 1) {
+        (*depth)--;
+        return 0;
+    }
+    *depth = 0;
+    __asm__ __volatile__("" : : : "memory");
+    *owner = 0;
+    filc_syscall(202, (long)owner, 1, 1, 0, 0, 0);
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *a)
+{
+    (void)a;
+    if (!m)
+        return 22;
+    *(volatile int *)m = 0;
+    *((int *)m + 1) = 0;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_mutexattr_init(pthread_mutexattr_t *a)
+{
+    (void)a;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_mutexattr_settype(pthread_mutexattr_t *a, int type)
+{
+    (void)a;
+    (void)type;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_mutexattr_destroy(pthread_mutexattr_t *a)
+{
+    (void)a;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_once(pthread_once_t *once, void (*fn)(void))
+{
+    if (!once || *once)
+        return 0;
+    *once = 1;
+    if (fn)
+        fn();
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_sigmask(int how, const sigset_t *set, sigset_t *old)
+{
+    (void)how;
+    (void)set;
+    (void)old;
+    return 0;
+}
+
+__attribute__((weak))
+pthread_t filc_host_pthread_self(void)
+{
+    return 1;
+}
+
+__attribute__((weak))
+int filc_host_pthread_getattr_np(pthread_t thread, pthread_attr_t *attr)
+{
+    (void)thread;
+    (void)attr;
+    return -1;
+}
+
+__attribute__((weak))
+int filc_host_pthread_attr_getstack(const pthread_attr_t *attr,
+    void **stackaddr, size_t *stacksize)
+{
+    (void)attr;
+    (void)stackaddr;
+    (void)stacksize;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_attr_destroy(pthread_attr_t *attr)
+{
+    (void)attr;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_pthread_kill(pthread_t thread, int sig)
+{
+    (void)thread;
+    (void)sig;
+    return 0;
+}
+
+#define pthread_mutex_lock filc_host_pthread_mutex_lock
+#define pthread_mutex_unlock filc_host_pthread_mutex_unlock
+#define pthread_mutex_init filc_host_pthread_mutex_init
+#define pthread_mutexattr_init filc_host_pthread_mutexattr_init
+#define pthread_mutexattr_settype filc_host_pthread_mutexattr_settype
+#define pthread_mutexattr_destroy filc_host_pthread_mutexattr_destroy
+#define pthread_once filc_host_pthread_once
+#define pthread_sigmask filc_host_pthread_sigmask
+#define pthread_self filc_host_pthread_self
+#define pthread_getattr_np filc_host_pthread_getattr_np
+#define pthread_attr_getstack filc_host_pthread_attr_getstack
+#define pthread_attr_destroy filc_host_pthread_attr_destroy
+#define pthread_kill filc_host_pthread_kill
+
+/* Nostdlib stand-ins for the runtime's own calls. Hosted filc_ioglue.o
+ * replaces each one with glibc. These bodies must not call the public
+ * names. A negative result is -errno from the kernel. Mode is a real
+ * argument: va_arg would call the checked helper and panic. */
+__attribute__((weak))
+int filc_host_open(const char *path, int flags)
+{
+    return (int)filc_syscall(2, (long)path, flags, 0, 0, 0, 0);
+}
+
+__attribute__((weak))
+int filc_host_open_mode(const char *path, int flags, unsigned mode)
+{
+    return (int)filc_syscall(2, (long)path, flags, (long)mode, 0, 0, 0);
+}
+
+__attribute__((weak))
+long filc_host_read(int fd, void *buf, unsigned long n)
+{
+    return filc_syscall(0, fd, (long)buf, (long)n, 0, 0, 0);
+}
+
+__attribute__((weak))
+int filc_host_close(int fd)
+{
+    return (int)filc_syscall(3, fd, 0, 0, 0, 0, 0);
+}
+
+__attribute__((weak))
+long filc_host_lseek(int fd, long offset, int whence)
+{
+    return filc_syscall(8, fd, offset, whence, 0, 0, 0);
+}
+
+#define read filc_host_read
+#define close filc_host_close
+#define lseek filc_host_lseek
 
 static void filc_publish_self(void)
 {
@@ -3458,11 +3736,107 @@ void *filc_enter_main(int argc, char **argv)
         char *s = argv[i];
         void *sl = NULL;
         if (s)
-            sl = filc_cover(s, strlen(s) + 1, FILC_READONLY);
+            sl = filc_cover(s, filc_raw_cstr(s) + 1, FILC_READONLY);
         filc_store_cap(lower, &argv[i], sl);
     }
     filc_store_cap(lower, &argv[argc], NULL);
     return lower;
+}
+
+void *filc_enter_envp(char **envp)
+{
+    void *lower;
+    int i, n;
+    if (!envp)
+        return NULL;
+    n = 0;
+    while (envp[n])
+        n++;
+    lower = filc_cover(envp, (size_t)(n + 1) * sizeof(char *), 0);
+    for (i = 0; i < n; i++) {
+        char *s = envp[i];
+        void *sl = filc_cover(s, filc_raw_cstr(s) + 1, FILC_READONLY);
+        filc_store_cap(lower, &envp[i], sl);
+    }
+    filc_store_cap(lower, &envp[n], NULL);
+    return lower;
+}
+
+/* Walk the arrays the linker defined. A missing section has start
+ * and end at the same address, so the loop runs nothing. A void
+ * constructor ignores argc, argv, and envp. The frame still carries
+ * those two pointers for a constructor that names them. */
+extern void (*__preinit_array_start[])(int, char **, char **);
+extern void (*__preinit_array_end[])(int, char **, char **);
+extern void (*__init_array_start[])(int, char **, char **);
+extern void (*__init_array_end[])(int, char **, char **);
+extern void (*__fini_array_start[])(void);
+extern void (*__fini_array_end[])(void);
+
+static int filc_init_ran;
+
+void filc_run_init(int argc, char **argv, char **envp)
+{
+    typedef void (*fn_t)(int, char **, char **);
+    fn_t *start, *end, *p;
+    void *al, *el;
+    int which;
+
+    if (filc_init_ran)
+        return;
+    filc_init_ran = 1;
+    filc_apply_inits();
+    al = NULL;
+    el = NULL;
+    if (argv && argc >= 0)
+        al = filc_enter_main(argc, argv);
+    if (envp)
+        el = filc_enter_envp(envp);
+    for (which = 0; which < 2; which++) {
+        if (which == 0) {
+            start = __preinit_array_start;
+            end = __preinit_array_end;
+        } else {
+            start = __init_array_start;
+            end = __init_array_end;
+        }
+        if (!start || !end)
+            continue;
+        for (p = start; p != end; p++) {
+            fn_t fn = *p;
+            if (!fn)
+                continue;
+            filc_call_push();
+            filc_call_set(0, al);
+            filc_call_set(1, el);
+            fn(argc, argv, envp);
+            filc_call_pop();
+        }
+    }
+}
+
+/* Reverse .fini_array. exit calls this. The flag is set first so a
+ * destructor that calls exit does not walk the array again. */
+static int filc_fini_ran;
+
+void filc_run_fini(void)
+{
+    typedef void (*fn_t)(void);
+    fn_t *p;
+
+    if (filc_fini_ran)
+        return;
+    filc_fini_ran = 1;
+    if (!__fini_array_start || !__fini_array_end)
+        return;
+    p = __fini_array_end;
+    while (p != __fini_array_start) {
+        fn_t fn;
+        p--;
+        fn = *p;
+        if (fn)
+            fn();
+    }
 }
 
 /* Drop tracked stack objects whose payload is below the caller's stack
@@ -4962,6 +5336,103 @@ int filc_posix_spawnp(void *pidl, pid_t *pid, void *pathl, const char *file,
         el, envp, 1);
 }
 
+/* Weak stand-ins. filc_dlglue.o (hosted) and filc_host.o (nostdlib)
+ * define the strong versions. These bodies do not call glibc: a weak
+ * reloc is kept even when a strong definition wins. */
+__attribute__((weak))
+void *filc_host_dlopen(const char *file, int flags)
+{
+    (void)file;
+    (void)flags;
+    return 0;
+}
+
+__attribute__((weak))
+void *filc_host_dlsym(void *handle, const char *name)
+{
+    (void)handle;
+    (void)name;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_dlclose(void *handle)
+{
+    (void)handle;
+    return 0;
+}
+
+__attribute__((weak))
+char *filc_host_dlerror(void)
+{
+    return 0;
+}
+
+__attribute__((weak))
+void *filc_host_dlmopen(Lmid_t lmid, const char *file, int flags)
+{
+    (void)lmid;
+    (void)file;
+    (void)flags;
+    return 0;
+}
+
+__attribute__((weak))
+void *filc_host_dlvsym(void *handle, const char *name, const char *version)
+{
+    (void)handle;
+    (void)name;
+    (void)version;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_dladdr(const void *addr, Dl_info *info)
+{
+    (void)addr;
+    (void)info;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_dladdr1(const void *addr, Dl_info *info, void **extra, int flags)
+{
+    (void)addr;
+    (void)info;
+    (void)extra;
+    (void)flags;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_dlinfo(void *handle, int request, void *info)
+{
+    (void)handle;
+    (void)request;
+    (void)info;
+    return 0;
+}
+
+__attribute__((weak))
+int filc_host_dl_iterate_phdr(
+    int (*cb)(struct dl_phdr_info *, size_t, void *), void *data)
+{
+    (void)cb;
+    (void)data;
+    return 0;
+}
+
+#define dlopen filc_host_dlopen
+#define dlsym filc_host_dlsym
+#define dlclose filc_host_dlclose
+#define dlerror filc_host_dlerror
+#define dlmopen filc_host_dlmopen
+#define dlvsym filc_host_dlvsym
+#define dladdr filc_host_dladdr
+#define dladdr1 filc_host_dladdr1
+#define dlinfo filc_host_dlinfo
+#define dl_iterate_phdr filc_host_dl_iterate_phdr
+
 /* A dlopen handle is not a byte object and not a heap object. free()
  * must not release linker memory, and the collector does not sweep it.
  * The flag is set here because filc_cover does not add flags to an
@@ -5464,8 +5935,8 @@ int filc_open(void *lower, const char *path, int flags, unsigned mode,
 {
     filc_strlen(lower, path);
     if (has_mode)
-        return open(path, flags, (mode_t)mode);
-    return open(path, flags);
+        return filc_host_open_mode(path, flags, mode);
+    return filc_host_open(path, flags);
 }
 
 /* FILE* is opaque. The caller keeps using the libc pointer bits. */

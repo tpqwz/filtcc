@@ -372,7 +372,7 @@ IR = $(IM) mkdir -p $2 && cp -r $1/. $2
 IM = @echo "-> $2 : $1" ;
 BINCHECK = $(if $(wildcard $(PROGS) *-tcc$(EXESUF)),,@echo "Makefile: nothing found to install" && exit 1)
 
-EXTRA_O = runmain.o bt-exe.o bt-dll.o bt-log.o bcheck.o bcheck_run.o filc_rt.o filc_host.o
+EXTRA_O = runmain.o bt-exe.o bt-dll.o bt-log.o bcheck.o bcheck_run.o filc_rt.o filc_host.o filc_crt.a filc_libc.a filc_dlglue.o filc_ptglue.o filc_ioglue.o filc_so.o filc_libdl.a filc_libpthread.a
 
 # install progs & libs
 install-unx:

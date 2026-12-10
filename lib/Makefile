@@ -54,14 +54,14 @@ $(Nat)COMMON_O += runmain.o tcov.o
 # -filc runtime is x86_64 System V Linux. T is x86_64 there. macOS is
 # x86_64-osx and Windows is x86_64-win32, so those builds stay plain.
 ifeq ($(X)$(T),x86_64)
-COMMON_O += filc_rt.o filc_host.o
+COMMON_O += filc_rt.o filc_host.o filc_crt1.o filc_dlglue.o filc_ptglue.o filc_ioglue.o filc_so.o
 endif
 $(Cbt)COMMON_O += bt-exe.o bt-log.o
 $(Cbt)WIN_O += bt-dll.o
 $(Cbc)COMMON_O += bcheck.o bcheck_run.o
 
 # not in libtcc1.a
-EXTRA_O = runmain.o bt-exe.o bt-dll.o bt-log.o bcheck.o bcheck_run.o filc_rt.o filc_host.o
+EXTRA_O = runmain.o bt-exe.o bt-dll.o bt-log.o bcheck.o bcheck_run.o filc_rt.o filc_host.o filc_crt1.o filc_dlglue.o filc_ptglue.o filc_ioglue.o filc_so.o
 
 OBJ-i386 = $(I386_O) pic86.o $(LIN_O)
 OBJ-x86_64 = $(X86_64_O) va_list.o $(LIN_O)
@@ -86,7 +86,7 @@ OBJ-libtcc1 = $(addprefix $(X),$(filter-out $(OBJ-extra),$(OBJ-$T)))
 ALL = $(addprefix $(TOP)/,$(X)libtcc1.a $(OBJ-extra))
 # Checked helpers for -filc links. Assembly stays in the plain objects.
 ifeq ($(X)$(T),x86_64)
-ALL += $(TOP)/libtcc1-filc.a
+ALL += $(TOP)/libtcc1-filc.a $(TOP)/filc_crt.a $(TOP)/filc_libc.a $(TOP)/filc_libdl.a $(TOP)/filc_libpthread.a
 # Assembly cannot be checked by passing -filc. va_list.c can: filc_va_start
 # publishes reg_save_area and the overflow cursor before __va_arg runs.
 FILC1_C = libtcc1.c stdatomic.c builtin.c dsohandle.c tcov.c va_list.c
@@ -102,6 +102,33 @@ $(TOP)/$(X)libtcc1.a : $(OBJ-libtcc1) $(TCC)
 ifeq ($(X)$(T),x86_64)
 $(TOP)/libtcc1-filc.a : $(FILC1_O) $(FILC1_ASM) $(TCC)
 	$S$(XAR) rcs $@ $(FILC1_O) $(FILC1_ASM)
+
+$(TOP)/filc_crt.a : $(TOP)/filc_crt1.o $(TCC)
+	$S$(XAR) rcs $@ $(TOP)/filc_crt1.o
+
+# Member names stay under the 16-byte ar limit. One ar invocation
+# keeps every member; tcc -ar rcs of a single file replaces the archive.
+LIBC_NAMES = strlen memcpy memmove memset memcmp write exit malloc free calloc realloc open read close lseek
+LIBC_OBJS = $(addprefix $(TOP)/lc_,$(addsuffix .o,$(LIBC_NAMES)))
+$(TOP)/filc_libc.a : filc_libc.c $(TCC)
+	$Srm -f $@ $(LIBC_OBJS)
+	$Sfor name in $(LIBC_NAMES); do \
+	  $(XCC) -filc -c filc_libc.c -o $(TOP)/lc_$$name.o $(XFLAGS) -DFILC_LIBC_$$name || exit 1; \
+	done
+	$S$(XAR) rcs $@ $(LIBC_OBJS)
+
+$(TOP)/filc_libdl.a : filc_libdl.c $(TCC)
+	$Srm -f $@ $(TOP)/ld_dl.o
+	$S$(XCC) -filc -c filc_libdl.c -o $(TOP)/ld_dl.o $(XFLAGS)
+	$S$(XAR) rcs $@ $(TOP)/ld_dl.o
+
+# lp_pt.o is the checked entry points. lp_thr.o is clone and the futex.
+# One ar invocation keeps both; a second tcc -ar of one file replaces it.
+$(TOP)/filc_libpthread.a : filc_libpthread.c filc_thr.c $(TCC)
+	$Srm -f $@ $(TOP)/lp_pt.o $(TOP)/lp_thr.o
+	$S$(XCC) -filc -c filc_libpthread.c -o $(TOP)/lp_pt.o $(XFLAGS)
+	$S$(XCC) -c filc_thr.c -o $(TOP)/lp_thr.o $(XFLAGS)
+	$S$(XAR) rcs $@ $(TOP)/lp_pt.o $(TOP)/lp_thr.o
 
 %-filc.o : %.c $(TCC)
 	$S$(XCC) -filc -c $< -o $@ $(XFLAGS)
@@ -127,4 +154,4 @@ $(X)wincrt1w.o : wincrt1.c
 $(TCC) : ;
 
 clean :
-	rm -f *.o $(addprefix $(TOP)/,*libtcc1.a libtcc1-filc.a $(EXTRA_O))
+	rm -f *.o $(addprefix $(TOP)/,*libtcc1.a libtcc1-filc.a filc_crt.a filc_libc.a filc_libdl.a filc_libpthread.a lc_*.o ld_dl.o lp_pt.o lp_thr.o filc_libc_*.o $(EXTRA_O))

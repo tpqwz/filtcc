@@ -1851,7 +1851,14 @@ ST_FUNC void tcc_add_runtime(TCCState *s1)
 #endif
         if (s1->filc) {
             tcc_add_support(s1, "filc_rt.o");
-            /* dlsym looks up the real libc without defining those names. */
+            /* Strong filc_host_dl* that call glibc. The runtime's own
+             * dl* calls are weak and return 0 until this object. */
+            tcc_add_support(s1, "filc_dlglue.o");
+            /* Strong filc_host_pthread* that call glibc. The runtime's
+             * own pthread calls are weak until this object. */
+            tcc_add_support(s1, "filc_ptglue.o");
+            /* Strong filc_host_open/read/close/lseek that call glibc. */
+            tcc_add_support(s1, "filc_ioglue.o");
             tcc_add_library(s1, "dl");
             lpthread = 1;
         }
@@ -1890,13 +1897,28 @@ ST_FUNC void tcc_add_runtime(TCCState *s1)
             tccelf_add_crtend(s1);
 #endif
     } else if (s1->filc) {
-        /* A libc compiled with -filc brings its own crt and its own
-         * malloc. filc_host.o satisfies the runtime's pthread and
-         * libc names so host libc is not on this link. */
+        /* A libc compiled with -filc brings its own malloc.
+         * The runtime's pthread calls are weak filc_host_pthread* in
+         * filc_rt.o. filc_host.o satisfies the other libc names so
+         * host libc is not on this link. filc_crt.a supplies _start
+         * when the program did not. */
+        const char *entry = s1->elf_entryname ? s1->elf_entryname : "_start";
         tcc_add_support(s1, "filc_rt.o");
         tcc_add_support(s1, "filc_host.o");
         if (TCC_LIBTCC1[0])
             tcc_add_support(s1, "libtcc1-filc.a");
+        set_global_sym(s1, entry, NULL, 0);
+        tcc_add_support(s1, "filc_crt.a");
+        /* Each member is one function, compiled with -filc. A program
+         * that defines the name keeps its own. */
+        tcc_add_support(s1, "filc_libc.a");
+        /* The loader is one object. The four dl* names are an archive,
+         * pulled only when the program calls one of them. */
+        tcc_add_support(s1, "filc_so.o");
+        tcc_add_support(s1, "filc_libdl.a");
+        /* create, join, self, and the mutex. Pulled only when the
+         * program calls one of them. */
+        tcc_add_support(s1, "filc_libpthread.a");
     }
 }
 #endif /* ndef TCC_TARGET_PE */
