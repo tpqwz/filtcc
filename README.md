@@ -1,4 +1,4 @@
-# Fil-TCC 0.2.1
+# Fil-TCC 0.2.2
 
 Fil-TCC is [TinyCC](https://github.com/TinyCC/tinycc) plus an optional
 `-filc` memory-safety mode. The mode is off unless you pass `-filc`.
@@ -11,10 +11,12 @@ This is not the [Fil-C](https://github.com/pizlonator/fil-c) compiler.
 Fil-C is a clang/LLVM toolchain that recompiles libc. Fil-TCC's
 destination is libc, libdl, libpthread, the C startup files,
 programs, kernels, and desktops compiled with `-filc`, so the checks
-sit inside that code. Release 0.2.1 has the compiler, a
+sit inside that code. Release 0.2.2 has the compiler, a
 freestanding link, a startup file, constructors, a small libc, a
-small libdl, and a small libpthread compiled with `-filc`. A full
-libc comes next.
+small libdl, and a small libpthread compiled with `-filc`. The
+libc covers C-locale `string.h` and number conversion through
+`atof`. A full libc comes next. The destination remains programs,
+kernels, and desktops compiled with `-filc`.
 Ordinary `-filc` links the host copies. `lib/filc_rt.c` is compiled
 without `-filc`.
 
@@ -33,7 +35,7 @@ runs once.
 `memset`, `memcmp`, `write`, `open`, `read`, `close`, `lseek`,
 `strcmp`, `strncmp`, `strcpy`, `strncpy`, `strchr`, `strrchr`,
 `strcat`, `strncat`, `strdup`, `memchr`, `strstr`, `strspn`,
-`strcspn`, `strpbrk`, `strtok`, `strtok_r`, and `exit` when the
+`strcspn`, `strpbrk`, `strtok`, `strtok_r`, `strerror`, `strcoll`, `strxfrm`, `setlocale`, `localeconv`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atoi`, `atol`, `atoll`, `atof`, and `exit` when the
 program does not define them. `open`, `read`,
 `close`, `lseek`, and `write` return the kernel result. A missing
 file is `-2`. A negative result also sets `errno` to the positive
@@ -81,6 +83,138 @@ delimiter panics `null capability`. A string literal panics
 independent of each other and of `strtok`. The save slot is one
 pointer. A 4-byte slot aborts with size=8. A null save pointer
 panics `null capability`. `tests/filc/libc_tokr_ok.c` prints `ok`.
+`strerror` returns the English message for codes 0 through 133.
+Codes 41 and 58 have no message. A negative code, those two holes,
+and any code above 133 are written as `Unknown error N` into one
+32-byte buffer. A later unknown code replaces that text, in every
+thread. A known message stays as it was. Writing a known message
+panics `write to read-only`. One byte past the NUL of `Success`
+aborts with size=1. One byte past the unknown buffer aborts with
+size=1. `strerror` leaves `errno` alone.
+`tests/filc/libc_strerror_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `strerror`.
+`strcoll` compares unsigned bytes, the same order as `strcmp`.
+The locale stays C. A 4-byte string with no NUL aborts with
+size=1. The same missing NUL in the second string aborts with
+size=1. A null argument panics `null capability`. `strcoll` leaves
+`errno` alone. `tests/filc/libc_strcoll_ok.c` prints `ok`. Hosted
+`-filc` still uses the host `strcoll`.
+`strxfrm` copies the string. A count of 0 does not touch the
+destination, so a null destination is allowed. A count above the
+length writes the NUL and stops. A shorter count copies that many
+bytes and no NUL. A 4-byte source with no NUL aborts with size=1
+even when the count is 0. A 1-byte destination with a count of 2
+aborts with size=1. A write into a literal panics `write to
+read-only`. A null source panics `null capability`. `strxfrm`
+leaves `errno` alone. `tests/filc/libc_strxfrm_ok.c` prints `ok`.
+Hosted `-filc` still uses the host `strxfrm`.
+`setlocale` keeps the C locale. `"C"` and `"POSIX"` select it.
+A null name returns the current name. Every category shares that
+name, and the startup name is `"C"`. Any other name, including
+`""` and `"C.UTF-8"`, returns null, sets `errno` to `EINVAL`, and
+leaves the name as it was. A category outside 0 through 12 does
+the same and does not read the name. The returned name is
+read-only. A write panics `write to read-only`. One byte past the
+NUL of `"C"` aborts with size=1. A one-byte `"C"` with no NUL
+aborts with size=1. `tests/filc/libc_setlocale_ok.c` prints `ok`.
+Hosted `-filc` still uses the host `setlocale`.
+`localeconv` returns the C locale's `struct lconv`. The decimal
+point is `"."`. The other strings are empty. The numeric fields
+are `CHAR_MAX` (127 here). Selecting `"POSIX"` leaves those values
+in place, and `errno` stays as it was. The struct is 96 bytes and
+read-only. A store panics `write to read-only`. One byte past the
+struct aborts with size=1. The decimal point is 2 bytes. One byte
+past its NUL aborts with size=1. The empty strings share a 1-byte
+object. One byte past that NUL aborts with size=1.
+`tests/filc/libc_localeconv_ok.c` prints `ok`. Hosted `-filc` calls
+the host `localeconv`. A read of that result panics `null capability`.
+`strtol` accepts bases 0 and 2 through 36. It skips spaces,
+tabs, and the other C whitespace, then an optional sign. Base 0
+reads `0x` as hexadecimal when a hex digit follows, and a leading
+`0` as octal. Otherwise base 0 is decimal. A `0x` that is not
+followed by a hex digit leaves the end on the `x` and the value
+`0`. No conversion returns `0`, leaves `errno` alone, and stores
+the original start in the end pointer. An unsupported base
+returns `0`, sets `errno` to `EINVAL`, and does not write the end
+pointer. Overflow sets `errno` to `ERANGE`, returns `LONG_MAX` or
+`LONG_MIN`, and still consumes the digits. The end pointer keeps
+the source object, so the byte before it can be read. A 4-byte
+end slot aborts with size=8. A 4-byte subject with no NUL aborts
+with size=1. A null subject panics `null capability`.
+`tests/filc/libc_strtol_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `strtol`.
+`strtoul` accepts bases 0 and 2 through 36. It skips the same
+whitespace and an optional sign. Base 0 and base 16 follow the
+same `0x` rule. A minus sign wraps after a conversion that fits,
+so `"-1"` is `ULONG_MAX` and `"-0"` is `0`. Overflow sets `errno`
+to `ERANGE` and returns `ULONG_MAX` for either sign.
+`"-18446744073709551616"` is that overflow. No conversion returns
+`0`, leaves `errno` alone, and stores the original start. An
+unsupported base returns `0`, sets `errno` to `EINVAL`, and does
+not write the end pointer. The end pointer keeps the source
+object. A 4-byte end slot aborts with size=8. A 4-byte subject
+with no NUL aborts with size=1. A null subject panics `null
+capability`. `tests/filc/libc_strtoul_ok.c` prints `ok`. Hosted
+`-filc` still uses the host `strtoul`.
+`strtoll` accepts bases 0 and 2 through 36. The subject rules
+match `strtol`. On this host `long long` is 64 bits, so the range
+matches `long`. Overflow sets `errno` to `ERANGE` and returns
+`LLONG_MAX` or `LLONG_MIN`. The exact minimum succeeds. An
+unsupported base returns `0`, sets `errno` to `EINVAL`, and does
+not write the end pointer. The end pointer keeps the source
+object. A 4-byte end slot aborts with size=8. A 4-byte subject
+with no NUL aborts with size=1. A null subject panics `null
+capability`. `tests/filc/libc_strtoll_ok.c` prints `ok`. Hosted
+`-filc` still uses the host `strtoll`.
+`strtoull` accepts bases 0 and 2 through 36. The subject rules
+match `strtoul`. On this host `unsigned long long` is 64 bits, so
+the range matches `unsigned long`. A minus sign wraps after a
+conversion that fits, so `"-1"` is `ULLONG_MAX`. Overflow sets
+`errno` to `ERANGE` and returns `ULLONG_MAX` for either sign.
+`"-18446744073709551616"` is that overflow. An unsupported base
+returns `0`, sets `errno` to `EINVAL`, and does not write the end
+pointer. The end pointer keeps the source object. A 4-byte end
+slot aborts with size=8. A 4-byte subject with no NUL aborts with
+size=1. A null subject panics `null capability`.
+`tests/filc/libc_strtoull_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `strtoull`.
+`atoi` converts a base-10 subject to `int`. It skips the same
+whitespace and an optional sign. There is no end pointer. A value
+that fits in `long` keeps the low 32 bits, so `2147483648` is
+`INT_MIN` and `errno` stays as it was. Overflow of `long` sets
+`errno` to `ERANGE`. A positive overflow returns `-1`. A negative
+overflow returns `0`. No conversion returns `0` and leaves
+`errno` alone. A 4-byte subject with no NUL aborts with size=1.
+A null subject panics `null capability`.
+`tests/filc/libc_atoi_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `atoi`.
+`atol` converts a base-10 subject to `long`. It skips the same
+whitespace and an optional sign. There is no end pointer. The
+range matches `strtol` in base 10, so `2147483648` stays that
+value. Overflow sets `errno` to `ERANGE` and returns `LONG_MAX`
+or `LONG_MIN`. The exact minimum succeeds. No conversion returns
+`0` and leaves `errno` alone. A 4-byte subject with no NUL aborts
+with size=1. A null subject panics `null capability`.
+`tests/filc/libc_atol_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `atol`.
+`atoll` converts a base-10 subject to `long long`. It skips the
+same whitespace and an optional sign. There is no end pointer.
+On this host `long long` is 64 bits, so the range matches
+`long`. Overflow sets `errno` to `ERANGE` and returns `LLONG_MAX`
+or `LLONG_MIN`. The exact minimum succeeds. No conversion returns
+`0` and leaves `errno` alone. A 4-byte subject with no NUL aborts
+with size=1. A null subject panics `null capability`.
+`tests/filc/libc_atoll_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `atoll`.
+`atof` converts a decimal or hex subject to `double`. It skips the
+same whitespace and an optional sign. There is no end pointer. The
+body walks the subject itself and does not call `strtod`. `inf` and
+`nan` are recognized. Overflow and an inexact underflow set `errno`
+to `ERANGE`. An exact zero keeps its sign and leaves `errno` alone.
+No conversion returns `+0` and leaves `errno` alone. A 4-byte subject
+with no NUL aborts with size=1. A null subject panics
+`null capability`. `tests/filc/libc_atof_ok.c` prints `ok`.
+Hosted `-filc` still uses the host `atof`.
 The checks are inside the libc bodies. The runtime's own `open`, `read`, `close`,
 and `lseek` are `filc_host_*`. Hosted `-filc` links `filc_ioglue.o`,
 which calls the host libc. A program that
@@ -136,12 +270,12 @@ calls host libpthread. `tests/filc/pt_ok.c` prints `7`.
 
 | | |
 | --- | --- |
-| Fil-TCC | 0.2.1, git tag `v0.2.1` |
+| Fil-TCC | 0.2.2, git tag `v0.2.2` |
 | TinyCC base | 0.9.28rc |
 | Base commit | [`e23dabed154a8495f3ac1ff3cc9d04fa1c207893`](https://github.com/TinyCC/tinycc/commit/e23dabed154a8495f3ac1ff3cc9d04fa1c207893) (mob, 2026-10-16) |
 
 `tcc -dumpversion` prints `0.9.28rc`. `tcc -v` also prints
-`fil-tcc 0.2.1`. The base version is `VERSION` and, after
+`fil-tcc 0.2.2`. The base version is `VERSION` and, after
 `./configure`, `TCC_VERSION` in `config.h`. `FILTCC_VERSION` is in
 `tcc.h`.
 

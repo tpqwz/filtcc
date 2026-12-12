@@ -285,10 +285,6 @@ long _setjmp(void) { return 0; }
 long access(void) { return 0; }
 long asctime(void) { return 0; }
 long asctime_r(void) { return 0; }
-long atof(void) { return 0; }
-long atoi(void) { return 0; }
-long atol(void) { return 0; }
-long atoll(void) { return 0; }
 long bsearch(void) { return 0; }
 long btowc(void) { return 0; }
 long canonicalize_file_name(void) { return 0; }
@@ -484,9 +480,7 @@ long statvfs(void) { return 0; }
 long strcasecmp(void) { return 0; }
 long strcasecmp_l(void) { return 0; }
 long strcasestr(void) { return 0; }
-long strcoll(void) { return 0; }
 long strcoll_l(void) { return 0; }
-long strerror(void) { return 0; }
 long strerror_l(void) { return 0; }
 long strftime(void) { return 0; }
 long strftime_l(void) { return 0; }
@@ -501,7 +495,6 @@ long strtof(void) { return 0; }
 long strtof_l(void) { return 0; }
 long strtold(void) { return 0; }
 long strtold_l(void) { return 0; }
-long strxfrm(void) { return 0; }
 long strxfrm_l(void) { return 0; }
 long symlink(void) { return 0; }
 long symlinkat(void) { return 0; }

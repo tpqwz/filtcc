@@ -5987,6 +5987,11 @@ static void filc_after_call(int ret_reg, int ret_type)
     if (keep) {
         ival = filc_slot_for(ret_type);
         filc_store_reg(ret_reg, ret_type, ival);
+        /* store() copies ST0 and leaves the original. The reload below
+         * pushes that copy. Drop the original, or each long double
+         * return leaks one x87 register into the caller. */
+        if ((ret_type & VT_BTYPE) == VT_LDOUBLE)
+            filc_drop_ld();
     } else if (two) {
         ival = filc_slot_for(half);
         filc_store_reg(ret_reg, half, ival);

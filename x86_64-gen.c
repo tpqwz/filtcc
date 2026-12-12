@@ -1427,6 +1427,8 @@ void gfunc_call(int nb_args)
                 o(0x7cdb); /* fstpt 0(%rsp) */
                 g(0x24);
                 g(0x00);
+                /* fstpt already popped ST0. vpop must not fstp again. */
+                vtop->r = VT_CONST;
 		break;
 
 	    case VT_FLOAT:
