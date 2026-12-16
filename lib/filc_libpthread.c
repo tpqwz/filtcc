@@ -1,8 +1,9 @@
-/* filc_libpthread.c - pthread_create, join, self, and mutexes for
- * -filc -nostdlib. Compiled with -filc. The clone and the futex live
- * in filc_thr.c, which is not instrumented. attr is not read.
- * A mutex is 16 writable bytes and is not recursive. The collector
- * does not suspend these threads or scan their stacks.
+/* filc_libpthread.c - pthread calls for -filc -nostdlib.
+ * Compiled with -filc. The clone, the futex, and the once word live
+ * in filc_thr.c, which is not instrumented. pthread_create does not
+ * read its attribute. A mutex is 16 writable bytes and is not
+ * recursive. A mutex attribute is 4 bytes and stores the kind only.
+ * The collector does not suspend these threads or scan their stacks.
  *
  * Copyright (c) 2026 TPQWZ
  * LGPL-2.1-or-later, same as the rest of Fil-TCC.
@@ -15,8 +16,17 @@ extern unsigned long filc_thr_self(void);
 extern int filc_thr_mu_init(void *m);
 extern int filc_thr_mu_lock(void *m);
 extern int filc_thr_mu_unlock(void *m);
+extern int filc_thr_once_claim(volatile int *once);
+extern void filc_thr_once_finish(volatile int *once);
+extern int filc_thr_kill(unsigned long id, int sig);
+extern int filc_thr_attr_fill(unsigned long id, unsigned char *attr);
 extern void filc_check(void *lower, void *ptr, unsigned long size, int write);
 extern void filc_check_func(void *lower, void *ptr);
+
+typedef char filc_pt_sizes[(sizeof(pthread_once_t) == 4
+    && sizeof(pthread_mutexattr_t) == 4
+    && sizeof(pthread_attr_t) == 56
+    && sizeof(size_t) == 8) ? 1 : -1];
 
 int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     void *(*fn)(void *), void *arg)
@@ -62,4 +72,93 @@ int pthread_mutex_unlock(pthread_mutex_t *m)
 {
     filc_check(m, m, 16, 1);
     return filc_thr_mu_unlock(m);
+}
+
+int pthread_once(pthread_once_t *once, void (*fn)(void))
+{
+    filc_check(once, once, sizeof(pthread_once_t), 1);
+    if (!fn)
+        return 22;
+    filc_check_func(fn, fn);
+    if (!filc_thr_once_claim((volatile int *)once))
+        return 0;
+    fn();
+    filc_thr_once_finish((volatile int *)once);
+    return 0;
+}
+
+int pthread_mutexattr_init(pthread_mutexattr_t *a)
+{
+    unsigned char *b = (unsigned char *)a;
+    int i;
+
+    filc_check(a, a, sizeof(*a), 1);
+    for (i = 0; i < (int)sizeof(*a); i++)
+        b[i] = 0;
+    return 0;
+}
+
+int pthread_mutexattr_destroy(pthread_mutexattr_t *a)
+{
+    filc_check(a, a, sizeof(*a), 1);
+    return 0;
+}
+
+int pthread_mutexattr_settype(pthread_mutexattr_t *a, int type)
+{
+    unsigned char *b = (unsigned char *)a;
+
+    filc_check(a, a, sizeof(*a), 1);
+    if (type != 0 && type != 1 && type != 2)
+        return 22;
+    b[0] = (unsigned char)type;
+    b[1] = 0;
+    b[2] = 0;
+    b[3] = 0;
+    return 0;
+}
+
+int pthread_mutexattr_gettype(const pthread_mutexattr_t *a, int *type)
+{
+    const unsigned char *b = (const unsigned char *)a;
+
+    filc_check((void *)a, (void *)a, sizeof(*a), 0);
+    filc_check(type, type, sizeof(*type), 1);
+    *type = (int)b[0];
+    return 0;
+}
+
+int pthread_attr_destroy(pthread_attr_t *a)
+{
+    filc_check(a, a, sizeof(*a), 1);
+    return 0;
+}
+
+int pthread_getattr_np(pthread_t thread, pthread_attr_t *a)
+{
+    filc_check(a, a, sizeof(*a), 1);
+    return filc_thr_attr_fill((unsigned long)thread, (unsigned char *)a);
+}
+
+int pthread_attr_getstack(const pthread_attr_t *a, void **addr, size_t *size)
+{
+    const unsigned char *s = (const unsigned char *)a;
+    unsigned char *d;
+    int i;
+
+    filc_check((void *)a, (void *)a, sizeof(*a), 0);
+    filc_check(addr, addr, sizeof(*addr), 1);
+    filc_check(size, size, sizeof(*size), 1);
+    d = (unsigned char *)addr;
+    for (i = 0; i < 8; i++)
+        d[i] = s[i];
+    d = (unsigned char *)size;
+    for (i = 0; i < 8; i++)
+        d[i] = s[8 + i];
+    return 0;
+}
+
+int pthread_kill(pthread_t thread, int sig)
+{
+    return filc_thr_kill((unsigned long)thread, sig);
 }

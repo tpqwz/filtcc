@@ -108,14 +108,16 @@ $(TOP)/filc_crt.a : $(TOP)/filc_crt1.o $(TCC)
 
 # Member names stay under the 16-byte ar limit. One ar invocation
 # keeps every member; tcc -ar rcs of a single file replaces the archive.
-LIBC_NAMES = strlen memcpy memmove memset memcmp write exit malloc free calloc realloc open read close lseek strcmp strncmp strcpy strncpy strchr strrchr strcat strncat strdup memchr strstr strspn strcspn strpbrk strtok strtok_r strerror strcoll strxfrm setlocale localeconv strtol strtoul strtoll strtoull atoi atol atoll atof
+LIBC_NAMES = strlen memcpy memmove memset memcmp write exit malloc free calloc realloc realarr open read close lseek strcmp strncmp strcpy strncpy strchr strrchr strcat strncat strdup strnlen strndup stpcpy stpncpy memccpy bzero exbzero bcopy bcmp index rindex mempcpy strchrnul strsep strlcpy strlcat wcsnlen wcsdup wcpcpy wcpncpy memrchr rawmemchr memfrob strverscmp swab basename dirname memchr strstr strspn strcspn strpbrk strtok strtok_r strerror strcoll strxfrm setlocale localeconv strtol strtol_l strtoul strtoul_l strtoll strtoll_l strtoull strtoull_l atoi atol atoll atof strtod strtof strtold strtod_l strtof_l strtold_l stdio c99 fs
 LIBC_OBJS = $(addprefix $(TOP)/lc_,$(addsuffix .o,$(LIBC_NAMES)))
-$(TOP)/filc_libc.a : filc_libc.c $(TCC)
-	$Srm -f $@ $(LIBC_OBJS)
+$(TOP)/filc_libc.a : filc_libc.c filc_c99.c filc_math.c $(TCC)
+	$Srm -f $@ $(LIBC_OBJS) $(TOP)/lc_rest.o $(TOP)/lc_math.o
 	$Sfor name in $(LIBC_NAMES); do \
 	  $(XCC) -filc -c filc_libc.c -o $(TOP)/lc_$$name.o $(XFLAGS) -DFILC_LIBC_$$name || exit 1; \
 	done
-	$S$(XAR) rcs $@ $(LIBC_OBJS)
+	$S$(XCC) -filc -c filc_c99.c -o $(TOP)/lc_rest.o $(XFLAGS)
+	$S$(XCC) -filc -c filc_math.c -o $(TOP)/lc_math.o $(XFLAGS)
+	$S$(XAR) rcs $@ $(LIBC_OBJS) $(TOP)/lc_rest.o $(TOP)/lc_math.o
 
 $(TOP)/filc_libdl.a : filc_libdl.c $(TCC)
 	$Srm -f $@ $(TOP)/ld_dl.o

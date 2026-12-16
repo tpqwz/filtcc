@@ -1,4 +1,4 @@
-# Fil-TCC 0.2.2
+# Fil-TCC 0.3.0
 
 Fil-TCC is [TinyCC](https://github.com/TinyCC/tinycc) plus an optional
 `-filc` memory-safety mode. The mode is off unless you pass `-filc`.
@@ -11,12 +11,48 @@ This is not the [Fil-C](https://github.com/pizlonator/fil-c) compiler.
 Fil-C is a clang/LLVM toolchain that recompiles libc. Fil-TCC's
 destination is libc, libdl, libpthread, the C startup files,
 programs, kernels, and desktops compiled with `-filc`, so the checks
-sit inside that code. Release 0.2.2 has the compiler, a
+sit inside that code. Release 0.3.0 has the compiler, a
 freestanding link, a startup file, constructors, a small libc, a
 small libdl, and a small libpthread compiled with `-filc`. The
-libc covers C-locale `string.h` and number conversion through
-`atof`. A full libc comes next. The destination remains programs,
-kernels, and desktops compiled with `-filc`.
+libc covers C-locale `string.h`, number conversion through
+`strtold` and the C-locale `strtod_l`, `strtof_l`, and `strtold_l`,
+the file and format calls in `tests/filc/libc_stdio_ok.c`, the other
+non-math C99 calls in `tests/filc/libc_c99_ok.c`, and the `math.h`,
+`complex.h`, and `fenv.h` calls in `tests/filc/libc_math_ok.c`,
+including domain and range `errno`. It also has the process and
+descriptor calls in `tests/filc/libc_px_ok.c`, the socket calls in
+`tests/filc/libc_sk_ok.c`, the directory calls in
+`tests/filc/libc_dir_ok.c`, `sigsetjmp` in `tests/filc/libc_sj_ok.c`,
+and `strnlen`, `strndup`, `stpcpy`, `stpncpy`, and `memccpy` in
+`tests/filc/libc_sn_ok.c`. It also has `bzero`, `explicit_bzero`,
+`bcopy`, `bcmp`, `index`, `rindex`, `mempcpy`, `strchrnul`, `strsep`,
+`strlcpy`, `strlcat`, `wcsnlen`, `wcsdup`, `wcpcpy`, and `wcpncpy` in
+`tests/filc/libc_bs_ok.c`, and the C-locale `strtol_l`, `strtoll_l`,
+`strtoul_l`, `strtoull_l`, `wcstol_l`, `wcstoll_l`, `wcstoul_l`, and
+`wcstoull_l` in `tests/filc/libc_stol_l_ok.c`. It also has `timelocal`,
+`aligned_alloc`, `posix_memalign`, `execl`, `execlp`, `execle`, and
+`strerror_r` in `tests/filc/libc_nx_ok.c`. It also has `getuid`,
+`geteuid`, `getgid`, `getegid`, `setpgid`, `getpgrp`, `setsid`,
+`getpgid`, `getsid`, `fsync`, `fdatasync`, `sync`, `fchown`,
+`fchdir`, `alarm`, `nice`, `getpagesize`, `isatty`, `ttyname`,
+`creat`, `dirfd`, `timespec_get`, `memrchr`, `swab`, `basename`,
+and `dirname` in `tests/filc/libc_id_ok.c`. It also has `htons`,
+`ntohs`, `htonl`, `ntohl`, `ctermid`, `syncfs`, `mktemp`,
+`rawmemchr`, and `memfrob` in `tests/filc/libc_bo_ok.c`. It also
+has `rand_r`, `srand48`, `lrand48`, `mrand48`, `drand48`,
+`nrand48`, `jrand48`, `erand48`, `seed48`, `at_quick_exit`,
+`quick_exit`, `on_exit`, `clearenv`, `strverscmp`, `reallocarray`,
+`gettid`, `sched_yield`, `getpriority`, `setpriority`,
+`timespec_getres`, `posix_fadvise`, `posix_fallocate`,
+`copy_file_range`, `closefrom`, `lockf`, and `tempnam` in
+`tests/filc/libc_rx_ok.c`. It also has `qsort_r`, `alphasort`,
+`versionsort`, `scandirat`, `sysconf`, `pathconf`, and `fpathconf`
+in `tests/filc/libc_qs_ok.c`. It also has `getopt`, `getopt_long`,
+`err`, `errx`, `warn`, `warnx`, `verr`, `verrx`, `vwarn`, and
+`vwarnx` in `tests/filc/libc_go_ok.c`. It also has `inet_pton` and
+`inet_ntop` in `tests/filc/libc_in_ok.c`. Names outside those tests
+are still missing. The destination remains programs, kernels, and
+desktops compiled with `-filc`.
 Ordinary `-filc` links the host copies. `lib/filc_rt.c` is compiled
 without `-filc`.
 
@@ -35,8 +71,14 @@ runs once.
 `memset`, `memcmp`, `write`, `open`, `read`, `close`, `lseek`,
 `strcmp`, `strncmp`, `strcpy`, `strncpy`, `strchr`, `strrchr`,
 `strcat`, `strncat`, `strdup`, `memchr`, `strstr`, `strspn`,
-`strcspn`, `strpbrk`, `strtok`, `strtok_r`, `strerror`, `strcoll`, `strxfrm`, `setlocale`, `localeconv`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atoi`, `atol`, `atoll`, `atof`, and `exit` when the
-program does not define them. `open`, `read`,
+`strcspn`, `strpbrk`, `strtok`, `strtok_r`, `strerror`, `strcoll`, `strxfrm`, `setlocale`, `localeconv`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atoi`, `atol`, `atoll`, `atof`, `strtod`, `strtof`, `strtold`, `strtod_l`, `strtof_l`, `strtold_l`, and `exit` when the
+program does not define them. `lc_stdio.o` supplies the tested file
+and format calls. `lc_rest.o` and `lc_c99.o` supply the other tested
+non-math C99 calls. `lc_math.o` supplies the tested math, complex,
+and fenv calls. `include/complex.h` is two floating fields because
+this compiler rejects `_Complex`. A null `frexp` exponent panics
+`null capability`. Ordinary `-filc` still uses the host libc, and
+the host libm, for these names. `open`, `read`,
 `close`, `lseek`, and `write` return the kernel result. A missing
 file is `-2`. A negative result also sets `errno` to the positive
 code. Success leaves `errno` alone. Each thread has its own
@@ -215,6 +257,47 @@ No conversion returns `+0` and leaves `errno` alone. A 4-byte subject
 with no NUL aborts with size=1. A null subject panics
 `null capability`. `tests/filc/libc_atof_ok.c` prints `ok`.
 Hosted `-filc` still uses the host `atof`.
+`strtod` uses the same conversion as `atof` and stores the first
+unconsumed character in `*end`. The body does not call `atof`.
+No conversion stores the original pointer, even after skipped
+whitespace or a sign. A null `end` skips the store. Overflow and
+an inexact underflow set `errno` to `ERANGE`. An exact zero keeps
+its sign and leaves `errno` alone. No conversion returns `+0` and
+leaves `errno` alone. A 4-byte subject with no NUL aborts with
+size=1. A 4-byte end slot aborts with size=8. A null subject
+panics `null capability`. `tests/filc/libc_strtod_ok.c` prints
+`ok`. Hosted `-filc` still uses the host `strtod`.
+`strtof` uses the same conversion as `strtod` and returns `float`.
+It stores the first unconsumed character in `*end`. The body does
+not call `strtod`. The value rounds from long double. A NaN payload
+keeps its low 22 bits. Overflow and an inexact underflow set
+`errno` to `ERANGE`. An exact zero keeps its sign and leaves
+`errno` alone. No conversion stores the original pointer and
+returns `+0`. A 4-byte subject with no NUL aborts with size=1.
+A 4-byte end slot aborts with size=8. A null subject panics
+`null capability`. `tests/filc/libc_strtof_ok.c` prints `ok`.
+Hosted `-filc` still uses the host `strtof`.
+`strtold` uses the same conversion as `strtod` and returns
+`long double`. It stores the first unconsumed character in `*end`.
+The body does not call `strtod`. The 80-bit payload keeps digits a
+`double` rounds away, so `9007199254740993` stays that integer. A
+NaN payload keeps its low 62 bits. Overflow and an inexact
+underflow set `errno` to `ERANGE`. A value that is tiny after
+rounding at full precision sets `errno` to `ERANGE` even when the
+stored result is the minimum normal. A carry out at that precision
+leaves `errno` alone, as does an exact subnormal. An exact zero
+keeps its sign and leaves `errno` alone. No conversion stores the original pointer and
+returns `+0`. A 4-byte subject with no NUL aborts with size=1. A
+4-byte end slot aborts with size=8. A null subject panics
+`null capability`. `tests/filc/libc_strtold_ok.c` prints `ok`.
+Hosted `-filc` still uses the host `strtold`.
+`strtod_l`, `strtof_l`, and `strtold_l` convert like those plain
+functions. The locale pointer is not read, so a null locale and the
+global-locale sentinel both use the C conversion. A 4-byte subject
+with no NUL aborts with size=1. A 4-byte end slot aborts with
+size=8. A null subject panics `null capability`.
+`tests/filc/libc_strtold_l_ok.c` prints `ok`. Hosted `-filc` still
+uses the host `strtold_l`.
 The checks are inside the libc bodies. The runtime's own `open`, `read`, `close`,
 and `lseek` are `filc_host_*`. Hosted `-filc` links `filc_ioglue.o`,
 which calls the host libc. A program that
@@ -270,12 +353,12 @@ calls host libpthread. `tests/filc/pt_ok.c` prints `7`.
 
 | | |
 | --- | --- |
-| Fil-TCC | 0.2.2, git tag `v0.2.2` |
+| Fil-TCC | 0.3.0, git tag `v0.3.0` |
 | TinyCC base | 0.9.28rc |
 | Base commit | [`e23dabed154a8495f3ac1ff3cc9d04fa1c207893`](https://github.com/TinyCC/tinycc/commit/e23dabed154a8495f3ac1ff3cc9d04fa1c207893) (mob, 2026-10-16) |
 
 `tcc -dumpversion` prints `0.9.28rc`. `tcc -v` also prints
-`fil-tcc 0.2.2`. The base version is `VERSION` and, after
+`fil-tcc 0.3.0`. The base version is `VERSION` and, after
 `./configure`, `TCC_VERSION` in `config.h`. `FILTCC_VERSION` is in
 `tcc.h`.
 
@@ -375,11 +458,11 @@ asks whether a shell exists. `popen` checks the command and the
 mode. `posix_spawn` and `posix_spawnp` check the path, `argv`, and
 `envp`, and any pid, file-actions, or attributes pointer that is set. The tests are `tests/filc/`. They are not part of `make test`.
 
-A direct call, or a call through a function pointer, to `fork`,
-`vfork`, a socket call (`socket`, `bind`, `listen`, `accept`,
-`connect`, `send`, `recv`, and the `msg` forms), or a directory call
-(`opendir`, `readdir`, `closedir`, `scandir`, and the rest of that
-family) panics with `filc: unchecked <name>` before glibc runs. Threads stay ordinary libc: the collector stops them, and
+`fork`, `vfork`, the socket calls, and the directory calls are ordinary
+checked calls. Under `-filc -nostdlib` they use the freestanding
+bodies. `vfork` does not push a call frame: the parent stays inside
+the syscall until the child exits. Hosted `-filc` still calls the host
+libc for those names. Threads stay ordinary libc: the collector stops them, and
 `tests/filc/gc_pause.c` and `gc_mt.c` use them. Any other library you
 did not compile with `-filc` stays unchecked. An unchecked callee does
 not publish a capability for a pointer it returns.

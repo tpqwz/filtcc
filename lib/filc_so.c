@@ -25,6 +25,7 @@ extern void filc_check(void *lower, void *ptr, size_t size, int write);
 extern void *filc_malloc(unsigned long n);
 extern void filc_free(void *lower, void *ptr);
 
+#define FILC_SO_RO   1
 #define FILC_SO_FUNC 2
 #define FILC_SO_DL   16
 #define FILC_SO_MAX  (64u * 1024u * 1024u)
@@ -40,6 +41,9 @@ struct filc_so {
     uint32_t nsym;
     int alive;
     int main;
+    uint32_t phnum;
+    Elf64_Phdr *phdr;
+    char *path;
 };
 
 static struct filc_so *filc_so_list;
@@ -47,6 +51,11 @@ static struct filc_so filc_so_main;
 static int filc_so_main_ready;
 static char filc_so_err[160];
 static int filc_so_have_err;
+static struct filc_so *filc_so_hit;
+static const Elf64_Sym *filc_so_hit_sym;
+static void *filc_so_hit_saddr;
+static int filc_so_hit_kind;
+static size_t filc_so_hit_sz;
 
 static void filc_so_set(const char *s)
 {
@@ -518,20 +527,48 @@ void *filc_so_open(const char *file, int flags)
             pltrelsz % sizeof(Elf64_Rela) ||
             !filc_so_fit(map, span, (uintptr_t)jmprel, pltrelsz)))
         return filc_so_fail(img, sz, map, span, "relocation is outside the object");
-    so = (struct filc_so *)filc_syscall(9, 0, 4096, 3, 0x22, -1, 0);
-    if (so == (struct filc_so *)-1)
-        return filc_so_fail(img, sz, map, span, "out of memory");
-    so->next = filc_so_list;
-    so->bias = bias;
-    so->map = map;
-    so->span = span;
-    so->sym = symtab;
-    so->str = str;
-    so->strsz = strsz;
-    so->nsym = nsym;
-    so->alive = 1;
-    so->main = 0;
-    filc_so_list = so;
+    {
+        size_t plen = 0;
+        size_t phbytes, bytes, mapn, base;
+        char *pathmem;
+        Elf64_Phdr *phcopy;
+        while (file[plen])
+            plen++;
+        phbytes = (size_t)eh->e_phnum * sizeof(Elf64_Phdr);
+        base = (sizeof(struct filc_so) + 7u) & ~(size_t)7;
+        if (plen > FILC_SO_MAX || phbytes > FILC_SO_MAX ||
+            base > FILC_SO_MAX - phbytes ||
+            base + phbytes > FILC_SO_MAX - plen - 1)
+            return filc_so_fail(img, sz, map, span, "out of memory");
+        bytes = base + phbytes + plen + 1;
+        mapn = (bytes + 4095u) & ~(size_t)4095;
+        so = (struct filc_so *)filc_syscall(9, 0, (long)mapn, 3, 0x22, -1, 0);
+        if (so == (struct filc_so *)-1)
+            return filc_so_fail(img, sz, map, span, "out of memory");
+        /* Keep a copy. The file image is unmapped, and a later mprotect
+         * can make the load segment read-only. */
+        phcopy = (Elf64_Phdr *)((unsigned char *)so + base);
+        pathmem = (char *)phcopy + phbytes;
+        for (i = 0; i < eh->e_phnum; i++)
+            phcopy[i] = ph[i];
+        for (i = 0; i < (long)plen; i++)
+            pathmem[i] = file[i];
+        pathmem[plen] = 0;
+        so->next = filc_so_list;
+        so->bias = bias;
+        so->map = map;
+        so->span = span;
+        so->sym = symtab;
+        so->str = str;
+        so->strsz = strsz;
+        so->nsym = nsym;
+        so->alive = 1;
+        so->main = 0;
+        so->phnum = eh->e_phnum;
+        so->phdr = phcopy;
+        so->path = pathmem;
+        filc_so_list = so;
+    }
     if ((rela && relasz &&
             filc_so_reloc(so, rela, relasz / sizeof(Elf64_Rela),
                 symtab, str, nsym)) ||
@@ -634,4 +671,228 @@ char *filc_so_error(void)
     filc_cover(filc_so_err, sizeof filc_so_err, 1);
     filc_set_ret(filc_so_err);
     return filc_so_err;
+}
+
+void *filc_so_failmsg(const char *s)
+{
+    filc_so_set(s);
+    filc_set_ret(0);
+    return 0;
+}
+
+static void *filc_so_ret(void *p, size_t n, unsigned flags)
+{
+    if (!p) {
+        filc_set_ret(0);
+        return 0;
+    }
+    filc_cover(p, n, flags);
+    filc_set_ret(p);
+    return p;
+}
+
+int filc_so_query(const void *addr)
+{
+    uintptr_t a = (uintptr_t)addr;
+    struct filc_so *so;
+
+    filc_so_hit = 0;
+    filc_so_hit_sym = 0;
+    filc_so_hit_saddr = 0;
+    filc_so_hit_kind = 0;
+    filc_so_hit_sz = 0;
+    for (so = filc_so_list; so; so = so->next) {
+        uintptr_t off;
+        uint32_t i;
+        const Elf64_Sym *best = 0;
+        uintptr_t best_val = 0;
+        if (!so->alive || !so->map || a < so->map || a >= so->map + so->span)
+            continue;
+        off = a - so->bias;
+        if (so->sym) {
+            for (i = 1; i < so->nsym; i++) {
+                const Elf64_Sym *sy = &so->sym[i];
+                unsigned type;
+                uintptr_t val;
+                if (!sy->st_name || sy->st_name >= so->strsz)
+                    continue;
+                if (sy->st_shndx == SHN_UNDEF || sy->st_shndx == SHN_ABS)
+                    continue;
+                type = ELF64_ST_TYPE(sy->st_info);
+                if (type != STT_FUNC && type != STT_OBJECT)
+                    continue;
+                val = (uintptr_t)sy->st_value;
+                if (val > off)
+                    continue;
+                if (!best || val >= best_val) {
+                    best = sy;
+                    best_val = val;
+                }
+            }
+        }
+        filc_so_hit = so;
+        filc_so_hit_sym = best;
+        if (best) {
+            uintptr_t p;
+            size_t n = 1;
+            if (ELF64_ST_TYPE(best->st_info) == STT_OBJECT && best->st_size)
+                n = (size_t)best->st_size;
+            if (n > FILC_SO_MAX)
+                n = 1;
+            if (filc_so_ptr(so->bias, so->map, so->span, best->st_value, n, &p)) {
+                filc_so_hit_saddr = (void *)p;
+                if (ELF64_ST_TYPE(best->st_info) == STT_FUNC) {
+                    filc_so_hit_kind = 1;
+                    filc_so_hit_sz = 0;
+                } else {
+                    filc_so_hit_kind = 2;
+                    filc_so_hit_sz = (size_t)best->st_size;
+                }
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+void *filc_so_q_base(void)
+{
+    size_t n;
+    if (!filc_so_hit || !filc_so_hit->map)
+        return filc_so_ret(0, 0, 0);
+    n = filc_so_hit->span >= 4096 ? 4096 : filc_so_hit->span;
+    return filc_so_ret((void *)filc_so_hit->map, n, FILC_SO_RO);
+}
+
+void *filc_so_q_name(void)
+{
+    char *s;
+    size_t n = 0;
+    if (!filc_so_hit || !filc_so_hit->path)
+        return filc_so_ret(0, 0, 0);
+    s = filc_so_hit->path;
+    while (s[n])
+        n++;
+    return filc_so_ret(s, n + 1, FILC_SO_RO);
+}
+
+void *filc_so_q_sname(void)
+{
+    const char *s;
+    size_t n = 0;
+    size_t off, avail;
+    if (!filc_so_hit || !filc_so_hit_sym || !filc_so_hit->str)
+        return filc_so_ret(0, 0, 0);
+    off = filc_so_hit_sym->st_name;
+    if (off >= filc_so_hit->strsz)
+        return filc_so_ret(0, 0, 0);
+    s = filc_so_hit->str + off;
+    avail = filc_so_hit->strsz - off;
+    while (n < avail && s[n])
+        n++;
+    if (n < avail)
+        n++;
+    if (!n)
+        n = 1;
+    return filc_so_ret((void *)s, n, FILC_SO_RO);
+}
+
+void *filc_so_q_saddr(void)
+{
+    if (!filc_so_hit_saddr)
+        return filc_so_ret(0, 0, 0);
+    if (filc_so_hit_kind == 1)
+        return filc_so_ret(filc_so_hit_saddr, 0, FILC_SO_FUNC);
+    return filc_so_ret(filc_so_hit_saddr, filc_so_hit_sz, 0);
+}
+
+void *filc_so_q_sym(void)
+{
+    if (!filc_so_hit_sym)
+        return filc_so_ret(0, 0, 0);
+    return filc_so_ret((void *)filc_so_hit_sym, sizeof(Elf64_Sym), FILC_SO_RO);
+}
+
+void *filc_so_q_link(void)
+{
+    if (!filc_so_hit)
+        return filc_so_ret(0, 0, 0);
+    return filc_so_ret(filc_so_hit, 0, FILC_SO_DL);
+}
+
+static struct filc_so *filc_so_mod(int index)
+{
+    struct filc_so *so;
+    int i = 0;
+    for (so = filc_so_list; so; so = so->next) {
+        if (!so->alive || !so->phdr || !so->phnum)
+            continue;
+        if (i == index)
+            return so;
+        i++;
+    }
+    return 0;
+}
+
+int filc_so_nmod(void)
+{
+    struct filc_so *so;
+    int n = 0;
+    for (so = filc_so_list; so; so = so->next) {
+        if (so->alive && so->phdr && so->phnum)
+            n++;
+    }
+    return n;
+}
+
+unsigned long filc_so_mod_addr(int index)
+{
+    struct filc_so *so = filc_so_mod(index);
+    if (!so)
+        return 0;
+    return (unsigned long)so->bias;
+}
+
+void *filc_so_mod_name(int index)
+{
+    struct filc_so *so = filc_so_mod(index);
+    char *s;
+    size_t n = 0;
+    if (!so || !so->path)
+        return filc_so_ret(0, 0, 0);
+    s = so->path;
+    while (s[n])
+        n++;
+    return filc_so_ret(s, n + 1, FILC_SO_RO);
+}
+
+void *filc_so_mod_phdr(int index)
+{
+    struct filc_so *so = filc_so_mod(index);
+    if (!so || !so->phdr || !so->phnum)
+        return filc_so_ret(0, 0, 0);
+    return filc_so_ret(so->phdr, (size_t)so->phnum * sizeof(Elf64_Phdr),
+        FILC_SO_RO);
+}
+
+unsigned filc_so_mod_phnum(int index)
+{
+    struct filc_so *so = filc_so_mod(index);
+    if (!so)
+        return 0;
+    return so->phnum;
+}
+
+int filc_so_live(void *handle)
+{
+    struct filc_so *so = filc_so_known(handle);
+    return so && so->alive;
+}
+
+void *filc_so_self(void *handle)
+{
+    struct filc_so *so = filc_so_known(handle);
+    if (!so || !so->alive)
+        filc_panic("bad capability");
+    return filc_so_ret(so, 0, FILC_SO_DL);
 }

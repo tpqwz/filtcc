@@ -357,3 +357,87 @@ int filc_thr_mu_unlock(void *m)
     filc_syscall(202, (long)w, 1, 1, 0, 0, 0);
     return 0;
 }
+
+/* id is the thread object or its kernel tid. A zero id matches neither. */
+static struct filc_thread *filc_thr_lookup(unsigned long id)
+{
+    struct filc_thread *p;
+
+    if (!id)
+        return 0;
+    for (p = filc_threads; p; p = p->next) {
+        if ((unsigned long)p == id || (unsigned long)p->tid == id)
+            return p;
+    }
+    return 0;
+}
+
+/* 0 is fresh, 2 is running, anything else is already finished. */
+int filc_thr_once_claim(volatile int *once)
+{
+    for (;;) {
+        int v = *once;
+
+        if (v == 2) {
+            filc_syscall(202, (long)once, 0, 2, 0, 0, 0);
+            continue;
+        }
+        if (v != 0)
+            return 0;
+        if (filc_thr_cas(once, 0, 2))
+            return 1;
+    }
+}
+
+void filc_thr_once_finish(volatile int *once)
+{
+    __asm__ __volatile__("" : : : "memory");
+    *once = 1;
+    filc_syscall(202, (long)once, 1, 2147483647, 0, 0, 0);
+}
+
+int filc_thr_kill(unsigned long id, int sig)
+{
+    struct filc_thread *t;
+    int tid;
+    long pid, r;
+
+    filc_thr_lock();
+    t = filc_thr_lookup(id);
+    tid = t ? t->tid : 0;
+    filc_thr_unlock();
+    if (!t || tid <= 0)
+        return 3;
+    pid = filc_syscall(39, 0, 0, 0, 0, 0, 0);
+    if (pid < 0)
+        return (int)-pid;
+    r = filc_syscall(234, pid, tid, sig, 0, 0, 0);
+    if (r < 0)
+        return (int)-r;
+    return 0;
+}
+
+/* Bytes 0..7 are the stack address. Bytes 8..15 are its length. */
+int filc_thr_attr_fill(unsigned long id, unsigned char *attr)
+{
+    struct filc_thread *t;
+    unsigned long base, len;
+    int i;
+
+    filc_thr_lock();
+    t = filc_thr_lookup(id);
+    if (!t) {
+        filc_thr_unlock();
+        return 3;
+    }
+    base = (unsigned long)t->stack;
+    len = t->stack_len;
+    filc_thr_unlock();
+    for (i = 0; i < 56; i++)
+        attr[i] = 0;
+    for (i = 0; i < 8; i++) {
+        attr[i] = (unsigned char)(base >> (8 * i));
+        attr[8 + i] = (unsigned char)(len >> (8 * i));
+    }
+    return 0;
+}

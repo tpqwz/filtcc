@@ -2275,49 +2275,7 @@ static void filc_func_leave(void)
     filc_mark_slot = 0;
 }
 
-/* Sockets, directories, and fork reach glibc with no buffer check.
- * Threads are not in this list. */
-static int filc_is_unchecked(const char *name)
-{
-    static const char *const names[] = {
-        "fork", "vfork",
-        "socket", "socketpair", "bind", "listen", "accept", "accept4",
-        "connect", "send", "sendto", "sendmsg", "recv", "recvfrom", "recvmsg",
-        "opendir", "fdopendir", "readdir", "readdir_r", "closedir",
-        "seekdir", "telldir", "rewinddir", "scandir",
-        NULL
-    };
-    int i;
-    if (!name)
-        return 0;
-    for (i = 0; names[i]; i++)
-        if (!strcmp(name, names[i]))
-            return 1;
-    return 0;
-}
-
 static void filc_spill_call(int nb);
-
-static void filc_emit_unchecked(const char *name, int nb)
-{
-    CType ty;
-    Section *sec;
-    int len;
-    unsigned long off;
-    char *p;
-
-    filc_spill_call(nb);
-    len = (int)strlen(name) + 1;
-    sec = rodata_section;
-    off = sec->data_offset;
-    p = section_ptr_add(sec, len);
-    memcpy(p, name, len);
-    memset(&ty, 0, sizeof ty);
-    ty.t = VT_PTR;
-    vpush_ref(&ty, sec, off, len);
-    vpush_helper_func(TOK_filc_unchecked);
-    vrott(2);
-}
 
 static int filc_is_yolo(const char *name)
 {
@@ -5874,6 +5832,10 @@ static void filc_prepare_call(int *pnb, int ret_bt, int sret_cap)
     direct = (fn->r & VT_SYM) && fn->sym && !(fn->r & VT_LVAL);
     if (direct)
         name = get_tok_str(fn->sym->v, NULL);
+    /* vfork suspends the parent inside the syscall. A call frame would
+     * be popped by the child and again by the parent. */
+    if (direct && name && nb == 0 && !strcmp(name, "vfork"))
+        return;
     /* -nostdlib is how a libc is compiled. Its own strlen, malloc,
      * and fork must stay its own functions. Loads and stores are
      * still checked. */
@@ -5891,11 +5853,6 @@ static void filc_prepare_call(int *pnb, int ret_bt, int sret_cap)
         }
         if (direct && filc_intercept(name, pnb, ret_ptr))
             return;
-        if (direct && name && filc_is_unchecked(name)) {
-            filc_emit_unchecked(name, nb);
-            *pnb = 1;
-            return;
-        }
     }
     if (!direct)
         filc_check_indirect(nb);
@@ -11150,17 +11107,49 @@ ST_FUNC void unary(void)
         CType type, ty;
         int cls, sz, al, addr, jmp, tmp, i;
         int offs[8], nptr;
-        int va_tok, ap_kind, ap_slot;
+        int va_tok, ap_kind, ap_slot, ap_addr;
         parse_builtin_params(0, "et");
         type = vtop->type;
         vpop();
         ap_kind = vtop->filc_kind;
         ap_slot = vtop->filc_slot;
+        ap_addr = 0;
         sz = type_size(&type, &al);
         if (sz < 0)
             sz = 0;
         cls = classify_x86_64_va_arg(&type);
         if (tcc_state->filc) {
+            /* A va_list parameter is an 8-byte pointer. The capability
+             * stored in it is the caller's 24-byte list. The slot cover
+             * is only those 8 bytes, so __va_arg's 4-byte gp_offset
+             * check aborts. A local va_list is that 24-byte array;
+             * loading a cap from its first word would be the wrong object. */
+            if ((vtop->r & VT_LVAL) && vtop->filc_chk) {
+                int bt = vtop->type.t & VT_BTYPE;
+                if ((bt == VT_PTR || bt == VT_FUNC)
+                    && !(vtop->type.t & (VT_ARRAY | VT_VLA))) {
+                    ap_slot = filc_capture_load_cap();
+                    ap_kind = FILC_KIND_SLOT;
+                }
+            }
+            /* Address of the 24-byte list. filc_va_take reads
+             * reg_save_area from it so a v* call uses this list's
+             * bind, not whichever variadic frame is deepest. */
+            vdup();
+            {
+                int bt = vtop->type.t & VT_BTYPE;
+                if ((vtop->r & VT_LVAL)
+                    && (bt == VT_PTR || bt == VT_FUNC)
+                    && !(vtop->type.t & (VT_ARRAY | VT_VLA)))
+                    gv(RC_INT);
+                else {
+                    filc_materialize_addr();
+                    gv(RC_INT);
+                }
+            }
+            ap_addr = filc_raw_slot();
+            filc_store_reg(vtop->r & VT_VALMASK, VT_PTR, ap_addr);
+            vpop();
             vpush_helper_func(TOK_filc_call_push);
             gfunc_call(0);
             vpushi(0);
@@ -11195,8 +11184,23 @@ ST_FUNC void unary(void)
         filc_collect_ptr_offs(&type, 0, offs, &nptr, 8);
         for (i = 0; i < nptr; i++) {
             tmp = filc_raw_slot();
-            vpush_helper_func(TOK_filc_va_take);
-            gfunc_call(0);
+            {
+                CType pty;
+                pty.t = VT_PTR;
+                pty.ref = NULL;
+                if (tcc_state->filc) {
+                    filc_push_saved(ap_slot, ap_kind);
+                    vset(&pty, VT_LOCAL | VT_LVAL, ap_addr);
+                } else {
+                    vpushi(0);
+                    vtop->type = pty;
+                    vpushi(0);
+                    vtop->type = pty;
+                }
+                vpush_helper_func(TOK_filc_va_take);
+                vrott(3);
+                gfunc_call(2);
+            }
             filc_store_reg(REG_IRET, VT_PTR, tmp);
             vset(&ty, VT_LOCAL | VT_LVAL, addr);
             vset(&char_pointer_type, VT_LOCAL | VT_LVAL, addr);

@@ -548,6 +548,7 @@ static size_t filc_raw_cstr(const char *s)
 #define FILC_HEAP     4
 #define FILC_FREE     8
 #define FILC_DL       16
+#define FILC_MAP      32
 
 #define FILC_MAGIC 0xF11C0B17u
 #define FILC_BUCKETS 4096
@@ -572,6 +573,18 @@ static pthread_once_t filc_once = PTHREAD_ONCE_INIT;
 static __thread void *call_caps[FILC_MAX_DEPTH][FILC_MAX_PTR_ARGS];
 static __thread int call_depth;
 static __thread int call_va_idx[FILC_MAX_DEPTH];
+/* 1 after filc_va_cursor: this frame owns the variadic caps.
+ * A v* function leaves it 0 and takes from the va_start frame. */
+static __thread char call_va_own[FILC_MAX_DEPTH];
+/* One entry per live va_list, keyed by its reg_save_area. depth is
+ * the variadic frame. filc_call_pop drops entries for frames that
+ * have returned; a later call reuses that depth index. */
+struct filc_va_bind {
+    void *save;
+    int depth;
+};
+static __thread struct filc_va_bind *filc_va_binds;
+static __thread int filc_va_nbinds, filc_va_bindcap;
 static __thread void *filc_ret_cap;
 /* Reentry from filc_cover / fprintf while publishing errno. */
 static __thread int filc_in_errno;
@@ -785,6 +798,42 @@ int filc_host_pthread_mutex_unlock(pthread_mutex_t *m)
     return 0;
 }
 
+/* Recursive owner for one FILE. block is 0 for ftrylockfile. */
+int filc_io_lock(int *owner, int *depth, int block)
+{
+    int tid = filc_host_tid();
+
+    for (;;) {
+        int cur = *owner;
+
+        if (cur == tid) {
+            (*depth)++;
+            return 0;
+        }
+        if (cur == 0 && filc_host_cas(owner, 0, tid)) {
+            *depth = 1;
+            return 0;
+        }
+        if (!block)
+            return 16;
+        filc_syscall(202, (long)owner, 0, cur, 0, 0, 0);
+    }
+}
+
+void filc_io_unlock(int *owner, int *depth)
+{
+    if (*owner != filc_host_tid())
+        return;
+    if (*depth > 1) {
+        (*depth)--;
+        return;
+    }
+    *depth = 0;
+    __asm__ __volatile__("" : : : "memory");
+    *owner = 0;
+    filc_syscall(202, (long)owner, 1, 1, 0, 0, 0);
+}
+
 __attribute__((weak))
 int filc_host_pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *a)
 {
@@ -956,6 +1005,99 @@ static void filc_publish_self(void)
     filc_me = t;
 }
 
+/* Bit operations the lock uses before a capability frame exists.
+ * The public functions check the 128-byte set, then call these. */
+void filc_sig_empty(void *set)
+{
+    unsigned char *b = set;
+    int i;
+
+    for (i = 0; i < 128; i++)
+        b[i] = 0;
+}
+
+void filc_sig_fill(void *set)
+{
+    unsigned char *b = set;
+    int i;
+
+    for (i = 0; i < 8; i++)
+        b[i] = 255;
+    for (i = 8; i < 128; i++)
+        b[i] = 0;
+}
+
+void filc_sig_del(void *set, int sig)
+{
+    unsigned char *b = set;
+
+    if (sig <= 0 || sig > 64)
+        return;
+    b[(sig - 1) / 8] &= (unsigned char)~(1u << ((sig - 1) % 8));
+}
+
+/* The public struct is 152 bytes: handler, 128-byte mask, flags, restorer.
+ * rt_sigaction wants 32 bytes in a different order. This runs from the
+ * lock init, which has no capability frame. SA_RESTORER is 0x04000000
+ * and is not declared by the header. */
+extern void filc_sig_restore(void);
+
+typedef char filc_sa_size_ok[(sizeof(struct sigaction) == 152
+    && offsetof(struct sigaction, sa_flags) == 136
+    && offsetof(struct sigaction, sa_restorer) == 144) ? 1 : -1];
+
+int filc_sig_action(int sig, const void *act, void *old)
+{
+    struct {
+        unsigned long handler;
+        unsigned long flags;
+        unsigned long restorer;
+        unsigned long mask;
+    } ka, ko;
+    const unsigned char *u;
+    unsigned char *o;
+    long r;
+    int i;
+
+    if (act) {
+        u = act;
+        ka.handler = 0;
+        ka.mask = 0;
+        ka.restorer = 0;
+        ka.flags = 0;
+        for (i = 0; i < 8; i++) {
+            ka.handler |= (unsigned long)u[i] << (8 * i);
+            ka.mask |= (unsigned long)u[8 + i] << (8 * i);
+            ka.restorer |= (unsigned long)u[144 + i] << (8 * i);
+        }
+        for (i = 0; i < 4; i++)
+            ka.flags |= (unsigned long)u[136 + i] << (8 * i);
+        if ((ka.flags & 0x04000000ul) == 0) {
+            ka.flags |= 0x04000000ul;
+            ka.restorer = (unsigned long)filc_sig_restore;
+        }
+    }
+    r = filc_syscall(13, sig, act ? (long)&ka : 0, old ? (long)&ko : 0,
+        8, 0, 0);
+    if (r < 0) {
+        *__errno_location() = (int)-r;
+        return -1;
+    }
+    if (old) {
+        o = old;
+        for (i = 0; i < 152; i++)
+            o[i] = 0;
+        for (i = 0; i < 8; i++) {
+            o[i] = (unsigned char)(ko.handler >> (8 * i));
+            o[8 + i] = (unsigned char)(ko.mask >> (8 * i));
+            o[144 + i] = (unsigned char)(ko.restorer >> (8 * i));
+        }
+        for (i = 0; i < 4; i++)
+            o[136 + i] = (unsigned char)(ko.flags >> (8 * i));
+    }
+    return 0;
+}
+
 static void filc_init_lock(void)
 {
     pthread_mutexattr_t a;
@@ -967,9 +1109,9 @@ static void filc_init_lock(void)
     pthread_mutexattr_destroy(&a);
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = filc_on_stw;
-    sigemptyset(&sa.sa_mask);
+    filc_sig_empty(&sa.sa_mask);
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
-    if (sigaction(FILC_STW_SIG, &sa, &filc_old_stw) == 0)
+    if (filc_sig_action(FILC_STW_SIG, &sa, &filc_old_stw) == 0)
         filc_stw_ok = 1;
     filc_resolve_libc();
 }
@@ -984,12 +1126,12 @@ static void filc_lock(void)
     }
     {
         sigset_t block;
-        sigfillset(&block);
-        sigdelset(&block, SIGSEGV);
-        sigdelset(&block, SIGBUS);
-        sigdelset(&block, SIGFPE);
-        sigdelset(&block, SIGILL);
-        sigdelset(&block, SIGABRT);
+        filc_sig_fill(&block);
+        filc_sig_del(&block, SIGSEGV);
+        filc_sig_del(&block, SIGBUS);
+        filc_sig_del(&block, SIGFPE);
+        filc_sig_del(&block, SIGILL);
+        filc_sig_del(&block, SIGABRT);
         pthread_sigmask(SIG_BLOCK, &block, &filc_saved_mask);
     }
     filc_cnt_add(&filc_entering, 1);
@@ -1441,6 +1583,14 @@ void *filc_aligned_alloc(size_t align, size_t size)
         filc_ret_cap = NULL;
         return NULL;
     }
+    filc_maybe_gc();
+    return filc_alloc_heap_at(size, align, 0);
+}
+
+/* Exact size. Alignment is raised to 16 by the heap. posix_memalign
+ * may ask for a size that is not a multiple of the alignment. */
+void *filc_memalign(size_t align, size_t size)
+{
     filc_maybe_gc();
     return filc_alloc_heap_at(size, align, 0);
 }
@@ -3533,6 +3683,7 @@ void filc_call_push(void)
         filc_panic("call depth");
     memset(call_caps[call_depth], 0, sizeof call_caps[0]);
     call_va_idx[call_depth] = 0;
+    call_va_own[call_depth] = 0;
     call_depth++;
 }
 
@@ -3557,9 +3708,21 @@ void *filc_call_get(int idx)
 
 void filc_call_pop(void)
 {
+    int i;
+
     if (call_depth <= 0)
         filc_panic("call underflow");
     call_depth--;
+    /* The popped frame's depth index is free for the next push.
+     * A bind that still names it would hand out the next frame's caps. */
+    i = 0;
+    while (i < filc_va_nbinds) {
+        if (filc_va_binds[i].depth >= call_depth) {
+            filc_va_binds[i] = filc_va_binds[--filc_va_nbinds];
+            continue;
+        }
+        i++;
+    }
     /* filc_ret_cap is intentionally left alone */
 }
 
@@ -3725,12 +3888,43 @@ void filc_untrack_to(void *mark)
     filc_clamp_lab_marks();
 }
 
+static char *filc_argv0;
+
+/* Basename of argv[0], for err and getopt diagnostics. The caller
+ * owns dst. n is the byte count of that buffer. */
+void filc_prog_copy(char *dst, int n)
+{
+    const char *s;
+    const char *base;
+    int i;
+
+    if (!dst || n <= 0)
+        return;
+    s = filc_argv0;
+    if (!s) {
+        dst[0] = 0;
+        return;
+    }
+    base = s;
+    for (i = 0; s[i]; i++)
+        if (s[i] == '/')
+            base = s + i + 1;
+    i = 0;
+    while (base[i] && i + 1 < n) {
+        dst[i] = base[i];
+        i++;
+    }
+    dst[i] = 0;
+}
+
 void *filc_enter_main(int argc, char **argv)
 {
     void *lower;
     int i;
     if (!argv || argc < 0)
         return NULL;
+    if (argc > 0)
+        filc_argv0 = argv[0];
     lower = filc_cover(argv, (size_t)(argc + 1) * sizeof(char *), 0);
     for (i = 0; i < argc; i++) {
         char *s = argv[i];
@@ -3743,10 +3937,15 @@ void *filc_enter_main(int argc, char **argv)
     return lower;
 }
 
+static int filc_env_secure;
+static unsigned long filc_page_sz = 4096;
+
 void *filc_enter_envp(char **envp)
 {
     void *lower;
     int i, n;
+    unsigned long *av;
+    int k;
     if (!envp)
         return NULL;
     n = 0;
@@ -3759,6 +3958,21 @@ void *filc_enter_envp(char **envp)
         filc_store_cap(lower, &envp[i], sl);
     }
     filc_store_cap(lower, &envp[n], NULL);
+    /* The kernel lays auxv out as type/value pairs just after envp's NULL.
+     * AT_PAGESZ is 6. AT_SECURE is 23. A normal process stores 0.
+     * Keep scanning after AT_SECURE so a later page-size record is kept. */
+    av = (unsigned long *)(envp + n + 1);
+    for (k = 0; k < 80; k++) {
+        unsigned long type = av[0];
+        unsigned long val = av[1];
+        if (type == 0)
+            break;
+        if (type == 23)
+            filc_env_secure = val != 0;
+        if (type == 6 && val && (val & (val - 1)) == 0)
+            filc_page_sz = val;
+        av += 2;
+    }
     return lower;
 }
 
@@ -3774,6 +3988,14 @@ extern void (*__fini_array_start[])(void);
 extern void (*__fini_array_end[])(void);
 
 static int filc_init_ran;
+static char **filc_env_ptr;
+static void *filc_env_lower;
+static void (*filc_atex[32])(void);
+static int filc_nate;
+static void (*filc_on_fn[32])(int, void *);
+static void *filc_on_arg[32];
+static int filc_on_n;
+static int filc_exit_status;
 
 void filc_run_init(int argc, char **argv, char **envp)
 {
@@ -3792,6 +4014,8 @@ void filc_run_init(int argc, char **argv, char **envp)
         al = filc_enter_main(argc, argv);
     if (envp)
         el = filc_enter_envp(envp);
+    filc_env_ptr = envp;
+    filc_env_lower = el;
     for (which = 0; which < 2; which++) {
         if (which == 0) {
             start = __preinit_array_start;
@@ -3815,6 +4039,317 @@ void filc_run_init(int argc, char **argv, char **envp)
     }
 }
 
+char **filc_env_block(void)
+{
+    filc_set_ret(filc_env_ptr ? filc_env_lower : 0);
+    return filc_env_ptr;
+}
+
+char *filc_env_lookup(const char *name)
+{
+    char **e = filc_env_ptr;
+    int i;
+
+    if (!e || !filc_env_lower || !name) {
+        filc_set_ret(0);
+        return 0;
+    }
+    for (i = 0;; i++) {
+        char *s = e[i];
+        char *p;
+        const char *n;
+        void *sl;
+
+        if (!s)
+            break;
+        sl = filc_load_cap(filc_env_lower, &e[i]);
+        n = name;
+        p = s;
+        while (*n && *n != '=' && *p == *n) {
+            n++;
+            p++;
+        }
+        if (*n == 0 && *p == '=') {
+            filc_set_ret(sl);
+            return p + 1;
+        }
+    }
+    filc_set_ret(0);
+    return 0;
+}
+
+int filc_env_is_secure(void)
+{
+    return filc_env_secure;
+}
+
+unsigned long filc_page_size(void)
+{
+    unsigned long p = filc_page_sz;
+
+    if (!p || (p & (p - 1)))
+        return 4096;
+    return p;
+}
+
+static unsigned long filc_env_len(char **e)
+{
+    unsigned long n = 0;
+
+    if (!e)
+        return 0;
+    while (e[n])
+        n++;
+    return n;
+}
+
+static int filc_env_match(const char *entry, const char *name)
+{
+    const char *n = name;
+    const char *p = entry;
+
+    if (!entry)
+        return 0;
+    while (*n && *n != '=' && *p == *n) {
+        n++;
+        p++;
+    }
+    if (*n && *n != '=')
+        return 0;
+    return *p == '=';
+}
+
+static int filc_env_bad(const char *name)
+{
+    const char *p;
+
+    if (!name || !*name)
+        return 1;
+    for (p = name; *p; p++) {
+        if (*p == '=')
+            return 1;
+    }
+    return 0;
+}
+
+static long filc_env_at(const char *name)
+{
+    unsigned long i, n;
+    char **e = filc_env_ptr;
+
+    n = filc_env_len(e);
+    for (i = 0; i < n; i++) {
+        if (filc_env_match(e[i], name))
+            return (long)i;
+    }
+    return -1;
+}
+
+static void filc_env_replace(unsigned long idx, char *item, void *item_lower)
+{
+    filc_env_ptr[idx] = item;
+    filc_store_cap(filc_env_lower, &filc_env_ptr[idx], item_lower);
+}
+
+static int filc_env_grow(char *item, void *item_lower)
+{
+    char **e = filc_env_ptr;
+    void *el = filc_env_lower;
+    unsigned long n, i;
+    char **nb;
+
+    n = filc_env_len(e);
+    if (n > (unsigned long)-1 / sizeof(char *) - 2) {
+        *__errno_location() = 12;
+        return -1;
+    }
+    nb = filc_malloc((n + 2) * sizeof(char *));
+    if (!nb) {
+        *__errno_location() = 12;
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        void *sl = 0;
+
+        nb[i] = e[i];
+        if (el)
+            sl = filc_load_cap(el, &e[i]);
+        filc_store_cap(nb, &nb[i], sl);
+    }
+    nb[n] = item;
+    filc_store_cap(nb, &nb[n], item_lower);
+    nb[n + 1] = 0;
+    filc_store_cap(nb, &nb[n + 1], 0);
+    filc_env_ptr = nb;
+    filc_env_lower = nb;
+    return 0;
+}
+
+static char *filc_env_make(const char *name, const char *value)
+{
+    unsigned long nl = 0, vl = 0, i;
+    char *s;
+
+    while (name[nl])
+        nl++;
+    while (value[vl])
+        vl++;
+    if (nl > (unsigned long)-1 - vl - 2)
+        return 0;
+    s = filc_malloc(nl + vl + 2);
+    if (!s)
+        return 0;
+    for (i = 0; i < nl; i++)
+        s[i] = name[i];
+    s[nl] = '=';
+    for (i = 0; i < vl; i++)
+        s[nl + 1 + i] = value[i];
+    s[nl + vl + 1] = 0;
+    return s;
+}
+
+int filc_env_set(const char *name, const char *value, int overwrite)
+{
+    long at;
+    char *s;
+
+    if (filc_env_bad(name)) {
+        *__errno_location() = 22;
+        return -1;
+    }
+    at = filc_env_at(name);
+    if (at >= 0 && !overwrite)
+        return 0;
+    s = filc_env_make(name, value);
+    if (!s) {
+        *__errno_location() = 12;
+        return -1;
+    }
+    if (at >= 0) {
+        filc_env_replace((unsigned long)at, s, s);
+        return 0;
+    }
+    return filc_env_grow(s, s);
+}
+
+int filc_env_unset(const char *name)
+{
+    char **e;
+    void *el;
+    unsigned long n, r, w;
+
+    if (filc_env_bad(name)) {
+        *__errno_location() = 22;
+        return -1;
+    }
+    e = filc_env_ptr;
+    el = filc_env_lower;
+    if (!e || !el)
+        return 0;
+    n = filc_env_len(e);
+    w = 0;
+    for (r = 0; r < n; r++) {
+        void *sl;
+
+        if (filc_env_match(e[r], name))
+            continue;
+        if (w != r) {
+            sl = filc_load_cap(el, &e[r]);
+            e[w] = e[r];
+            filc_store_cap(el, &e[w], sl);
+        }
+        w++;
+    }
+    if (w != n) {
+        e[w] = 0;
+        filc_store_cap(el, &e[w], 0);
+    }
+    return 0;
+}
+
+int filc_env_clear(void)
+{
+    if (!filc_env_ptr || !filc_env_lower)
+        return 0;
+    filc_env_ptr[0] = 0;
+    filc_store_cap(filc_env_lower, &filc_env_ptr[0], 0);
+    return 0;
+}
+
+/* putenv keeps the caller's bytes. The pointer is the start of that object. */
+int filc_env_put(char *string)
+{
+    const char *p;
+    long at;
+
+    if (!string) {
+        *__errno_location() = 22;
+        return -1;
+    }
+    p = string;
+    while (*p && *p != '=')
+        p++;
+    if (*p != '=')
+        return filc_env_unset(string);
+    if (p == string) {
+        *__errno_location() = 22;
+        return -1;
+    }
+    at = filc_env_at(string);
+    if (at >= 0) {
+        filc_env_replace((unsigned long)at, string, string);
+        return 0;
+    }
+    return filc_env_grow(string, string);
+}
+
+int filc_atexit_add(void (*fn)(void))
+{
+    if (!fn || filc_nate >= 32)
+        return -1;
+    filc_atex[filc_nate++] = fn;
+    return 0;
+}
+
+void filc_note_exit(int code)
+{
+    filc_exit_status = code;
+}
+
+int filc_on_exit_add(void (*fn)(int, void *), void *arg)
+{
+    if (!fn || filc_on_n >= 32)
+        return -1;
+    filc_on_fn[filc_on_n] = fn;
+    filc_on_arg[filc_on_n] = arg;
+    filc_on_n++;
+    return 0;
+}
+
+/* call_depth includes this call. The resume site is the caller's
+ * filc_call_pop, which drops the setjmp frame, so save one less. */
+void filc_jmp_save(void *env)
+{
+    unsigned long *p = env;
+    int depth = call_depth - 1;
+
+    if (depth < 0)
+        depth = 0;
+    p[8] = (unsigned long)track_n;
+    p[9] = (unsigned long)depth;
+}
+
+void filc_jmp_restore(void *env)
+{
+    unsigned long *p = env;
+    unsigned long depth = p[9];
+
+    filc_untrack_to((void *)(uintptr_t)p[8]);
+    if (depth > FILC_MAX_DEPTH)
+        depth = FILC_MAX_DEPTH;
+    call_depth = (int)depth;
+}
+
 /* Reverse .fini_array. exit calls this. The flag is set first so a
  * destructor that calls exit does not walk the array again. */
 static int filc_fini_ran;
@@ -3827,6 +4362,19 @@ void filc_run_fini(void)
     if (filc_fini_ran)
         return;
     filc_fini_ran = 1;
+    while (filc_on_n > 0) {
+        int i = --filc_on_n;
+        void (*fn)(int, void *) = filc_on_fn[i];
+        void *arg = filc_on_arg[i];
+
+        if (fn)
+            fn(filc_exit_status, arg);
+    }
+    while (filc_nate > 0) {
+        void (*fn)(void) = filc_atex[--filc_nate];
+        if (fn)
+            fn();
+    }
     if (!__fini_array_start || !__fini_array_end)
         return;
     p = __fini_array_end;
@@ -4087,20 +4635,46 @@ void filc_va_cursor(int idx)
     if (idx > FILC_MAX_PTR_ARGS)
         idx = FILC_MAX_PTR_ARGS;
     call_va_idx[call_depth - 1] = idx;
+    call_va_own[call_depth - 1] = 1;
 }
 
-void *filc_va_take(void)
+static void *filc_take_save(void *save);
+
+static void *filc_va_take_at(int depth)
 {
     int idx;
     void *cap;
-    if (call_depth <= 0)
+
+    if (depth < 0 || depth >= call_depth)
         return NULL;
-    idx = call_va_idx[call_depth - 1];
+    idx = call_va_idx[depth];
     if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
         return NULL;
-    cap = call_caps[call_depth - 1][idx];
-    call_va_idx[call_depth - 1] = idx + 1;
+    cap = call_caps[depth][idx];
+    call_va_idx[depth] = idx + 1;
     return cap;
+}
+
+/* lower/ap describe the 24-byte list being consumed. A v* function is
+ * not variadic, so its own cursor is the wrong frame. reg_save_area
+ * (offset 16) selects the bind va_start recorded for this list.
+ * The deepest live bind is not that list: a helper that already
+ * returned reused the depth, and a nested va_start is a different list. */
+void *filc_va_take(void *lower, void *ap)
+{
+    int cur;
+    char *save;
+
+    if (call_depth <= 0)
+        return NULL;
+    cur = call_depth - 1;
+    if (call_va_own[cur])
+        return filc_va_take_at(cur);
+    if (!ap)
+        return NULL;
+    filc_check(lower, (char *)ap + 16, sizeof(void *), 0);
+    save = *(char **)((char *)ap + 16);
+    return filc_take_save(save);
 }
 
 /* 1 if the compiler should install variadic caps.
@@ -4137,21 +4711,23 @@ int filc_va_prepare(void *ptr, size_t size)
 /* The variadic frame owns the pointer caps. A later vsscanf may run
  * in a wrapper, so remember that frame by the save-area address the
  * va_list still holds. call_va_idx of that frame stays the cursor
- * va_arg already uses. */
-struct filc_va_bind {
-    void *save;
-    int depth;
-};
-static __thread struct filc_va_bind *filc_va_binds;
-static __thread int filc_va_nbinds, filc_va_bindcap;
-
+ * va_arg already uses.
+ * The compiler pushes a cap frame for this call, and that frame is
+ * not the owner (filc_va_cursor ran in the variadic function). Bind
+ * the nearest owner, which is that function. */
 static void filc_va_bind(void *save)
 {
     int depth, i;
     struct filc_va_bind *p;
     if (!save)
         return;
-    depth = call_depth - 1;
+    depth = -1;
+    for (i = call_depth - 1; i >= 0; i--) {
+        if (call_va_own[i]) {
+            depth = i;
+            break;
+        }
+    }
     if (depth < 0)
         return;
     i = 0;
@@ -4191,7 +4767,9 @@ static void *filc_take_save(void *save)
         if (filc_va_binds[i].save != save)
             continue;
         depth = filc_va_binds[i].depth;
-        if (depth < 0 || depth >= call_depth)
+        /* A reused depth belongs to whatever was pushed next. Only the
+         * variadic frame that va_start bound still owns these caps. */
+        if (depth < 0 || depth >= call_depth || !call_va_own[depth])
             return NULL;
         idx = call_va_idx[depth];
         if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
@@ -7837,6 +8415,79 @@ int filc_mprotect(void *lower, void *addr, size_t length, int prot)
     return r;
 }
 
+/* Freestanding mmap publishes the mapping. MAP_FAILED is not an object.
+ * FILC_MAP marks the bytes so a later munmap can refuse a stack object. */
+void *filc_map_publish(void *p, size_t length, int prot)
+{
+    unsigned fl;
+
+    if (!p || p == (void *)-1) {
+        filc_set_ret(0);
+        return p;
+    }
+    fl = (prot & PROT_WRITE) ? FILC_MAP : (FILC_MAP | FILC_READONLY);
+    filc_cover(p, length, fl);
+    filc_set_ret(p);
+    return p;
+}
+
+/* The address and length must be the whole mapping. A prefix panics
+ * instead of asking the kernel, which would round to the page. */
+static void filc_map_whole(void *addr, size_t length)
+{
+    filc_object *o;
+
+    if (!filc_inits_done)
+        filc_apply_inits();
+    filc_lock();
+    o = filc_lookup(addr);
+    if (!o || o->payload != addr || o->size != length
+        || !(o->flags & FILC_MAP)) {
+        filc_unlock();
+        filc_panic("out of bounds");
+    }
+    filc_unlock();
+}
+
+int filc_unmap_map(void *addr, size_t length)
+{
+    long r;
+
+    if (!addr)
+        filc_panic("null capability");
+    filc_map_whole(addr, length);
+    r = filc_syscall(11, (long)addr, (long)length, 0, 0, 0, 0);
+    if (r < 0) {
+        errno = (int)-r;
+        return -1;
+    }
+    filc_uncover(addr);
+    return 0;
+}
+
+int filc_protect_map(void *addr, size_t length, int prot)
+{
+    filc_object *o;
+    long r;
+
+    if (!addr)
+        filc_panic("null capability");
+    filc_map_whole(addr, length);
+    r = filc_syscall(10, (long)addr, (long)length, prot, 0, 0, 0);
+    if (r < 0) {
+        errno = (int)-r;
+        return -1;
+    }
+    if (!(prot & PROT_WRITE)) {
+        filc_lock();
+        o = filc_lookup(addr);
+        if (o && !(o->flags & FILC_FREE))
+            o->flags |= FILC_READONLY;
+        filc_unlock();
+    }
+    return 0;
+}
+
 /* qsort must not be the libc function: a byte swap leaves aux in the
  * old slots. This heapsort moves those slots with filc_memmove. The
  * GC in this file still calls libc qsort by name. */
@@ -10918,22 +11569,6 @@ static struct {
     void *entry;
 } filc_ents[FILC_NENTS];
 
-/* Same names as filc_is_unchecked in tccgen.c. An indirect call still
- * holds the libc address; filc_adapt sees it before the call. */
-static struct {
-    const char *name;
-    void *real;
-} filc_raw[] = {
-    { "fork", 0 }, { "vfork", 0 },
-    { "socket", 0 }, { "socketpair", 0 }, { "bind", 0 }, { "listen", 0 },
-    { "accept", 0 }, { "accept4", 0 }, { "connect", 0 },
-    { "send", 0 }, { "sendto", 0 }, { "sendmsg", 0 },
-    { "recv", 0 }, { "recvfrom", 0 }, { "recvmsg", 0 },
-    { "opendir", 0 }, { "fdopendir", 0 }, { "readdir", 0 },
-    { "readdir_r", 0 }, { "closedir", 0 },
-    { "seekdir", 0 }, { "telldir", 0 }, { "rewinddir", 0 }, { "scandir", 0 },
-};
-
 void *filc_adapt(void *fn)
 {
     int i;
@@ -10942,10 +11577,6 @@ void *filc_adapt(void *fn)
     for (i = 0; i < FILC_NENTS; i++) {
         if (filc_ents[i].real && fn == filc_ents[i].real)
             return filc_ents[i].entry;
-    }
-    for (i = 0; i < (int)(sizeof filc_raw / sizeof filc_raw[0]); i++) {
-        if (filc_raw[i].real && fn == filc_raw[i].real)
-            filc_unchecked(filc_raw[i].name);
     }
     return fn;
 }
@@ -11392,8 +12023,18 @@ static void filc_resolve_libc(void)
         int k;
         for (k = 0; k < (int)(sizeof scan_idx / sizeof scan_idx[0]); k++) {
             char buf[32];
+            const char *pref = "__isoc99_";
+            const char *nm = filc_ents[scan_idx[k]].name;
             void *p;
-            snprintf(buf, sizeof buf, "__isoc99_%s", filc_ents[scan_idx[k]].name);
+            int i = 0;
+            /* A checked snprintf aborts here: this buffer has no capability. */
+            while (*pref && i < 31)
+                buf[i++] = *pref++;
+            if (nm) {
+                while (*nm && i < 31)
+                    buf[i++] = *nm++;
+            }
+            buf[i] = 0;
             p = dlsym(RTLD_DEFAULT, buf);
             if (p)
                 filc_ents[scan_idx[k]].real = p;
@@ -11402,8 +12043,6 @@ static void filc_resolve_libc(void)
     /* The plain name is the GNU function. User code takes the
      * address of __xpg_strerror_r. Drop the GNU pointer either way. */
     filc_ents[255].real = dlsym(RTLD_DEFAULT, "__xpg_strerror_r");
-    for (i = 0; i < (int)(sizeof filc_raw / sizeof filc_raw[0]); i++)
-        filc_raw[i].real = dlsym(RTLD_DEFAULT, filc_raw[i].name);
 }
 
 /* ---- conservative heap GC ------------------------------------------- */
@@ -11425,6 +12064,45 @@ static int filc_obj_cmp(const void *a, const void *b)
     return 0;
 }
 
+/* The GC array is raw malloc memory. A checked qsort would abort. */
+static void filc_sort_sift(filc_object **a, int n, int i)
+{
+    for (;;) {
+        int l = i * 2 + 1;
+        int r = l + 1;
+        int m = i;
+        filc_object *t;
+
+        if (l < n && filc_obj_cmp(&a[l], &a[m]) > 0)
+            m = l;
+        if (r < n && filc_obj_cmp(&a[r], &a[m]) > 0)
+            m = r;
+        if (m == i)
+            break;
+        t = a[i];
+        a[i] = a[m];
+        a[m] = t;
+        i = m;
+    }
+}
+
+static void filc_sort_objs(filc_object **a, int n)
+{
+    int i;
+    filc_object *t;
+
+    if (n < 2)
+        return;
+    for (i = n / 2 - 1; i >= 0; i--)
+        filc_sort_sift(a, n, i);
+    for (i = n - 1; i > 0; i--) {
+        t = a[0];
+        a[0] = a[i];
+        a[i] = t;
+        filc_sort_sift(a, i, 0);
+    }
+}
+
 static void filc_build_sorted(void)
 {
     int b, n = 0;
@@ -11443,7 +12121,7 @@ static void filc_build_sorted(void)
     for (b = 0; b < FILC_BUCKETS; b++)
         for (o = buckets[b]; o; o = o->next)
             filc_sorted[filc_nsorted++] = o;
-    qsort(filc_sorted, (size_t)filc_nsorted, sizeof(filc_object *), filc_obj_cmp);
+    filc_sort_objs(filc_sorted, filc_nsorted);
 }
 
 static void filc_mark_push(filc_object *o)
@@ -11592,16 +12270,18 @@ static void filc_mark_snapshot(filc_thr *t)
         filc_scan_range((void *)sp, t->stack_hi);
 }
 
+void filc_spill_regs(unsigned long *regs);
+
 static void filc_scan_self(void)
 {
-    jmp_buf jb;
+    unsigned long regs[6];
     volatile char marker;
     if (!filc_me || !filc_me->stack_hi)
         return;
-    if (setjmp(jb) != 0)
-        return;
+    /* A checked setjmp aborts: this buffer has no capability. */
+    filc_spill_regs(regs);
     filc_scan_range((void *)&marker, filc_me->stack_hi);
-    filc_scan_range((void *)jb, (char *)jb + sizeof jb);
+    filc_scan_range(regs, (char *)regs + sizeof regs);
 }
 
 static void filc_bump_epoch(void)
@@ -11806,3 +12486,51 @@ static void filc_maybe_gc(void)
     if (filc_heap_bytes >= filc_gc_threshold)
         filc_collect();
 }
+
+asm(
+    ".text\n"
+    ".globl filc_spill_regs\n"
+    "filc_spill_regs:\n"
+    "mov %rbx, (%rdi)\n"
+    "mov %rbp, 8(%rdi)\n"
+    "mov %r12, 16(%rdi)\n"
+    "mov %r13, 24(%rdi)\n"
+    "mov %r14, 32(%rdi)\n"
+    "mov %r15, 40(%rdi)\n"
+    "ret\n"
+    ".globl filc_raw_setjmp\n"
+    "filc_raw_setjmp:\n"
+    "mov %rbx, (%rdi)\n"
+    "mov (%rbp), %rax\n"
+    "mov %rax, 8(%rdi)\n"
+    "mov %r12, 16(%rdi)\n"
+    "mov %r13, 24(%rdi)\n"
+    "mov %r14, 32(%rdi)\n"
+    "mov %r15, 40(%rdi)\n"
+    "lea 16(%rbp), %rax\n"
+    "mov %rax, 48(%rdi)\n"
+    "mov 8(%rbp), %rax\n"
+    "mov %rax, 56(%rdi)\n"
+    "xor %eax, %eax\n"
+    "ret\n"
+    ".globl filc_raw_longjmp\n"
+    "filc_raw_longjmp:\n"
+    "mov (%rdi), %rbx\n"
+    "mov 8(%rdi), %rbp\n"
+    "mov 16(%rdi), %r12\n"
+    "mov 24(%rdi), %r13\n"
+    "mov 32(%rdi), %r14\n"
+    "mov 40(%rdi), %r15\n"
+    "mov 48(%rdi), %rsp\n"
+    "mov 56(%rdi), %rdx\n"
+    "mov %esi, %eax\n"
+    "test %eax, %eax\n"
+    "setz %cl\n"
+    "movzbl %cl, %ecx\n"
+    "add %ecx, %eax\n"
+    "jmp *%rdx\n"
+    ".globl filc_sig_restore\n"
+    "filc_sig_restore:\n"
+    "mov $15, %rax\n"
+    "syscall\n"
+);
