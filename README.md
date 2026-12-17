@@ -1,4 +1,4 @@
-# Fil-TCC 0.3.0
+# Fil-TCC 0.3.1
 
 Fil-TCC is [TinyCC](https://github.com/TinyCC/tinycc) plus an optional
 `-filc` memory-safety mode. The mode is off unless you pass `-filc`.
@@ -11,7 +11,7 @@ This is not the [Fil-C](https://github.com/pizlonator/fil-c) compiler.
 Fil-C is a clang/LLVM toolchain that recompiles libc. Fil-TCC's
 destination is libc, libdl, libpthread, the C startup files,
 programs, kernels, and desktops compiled with `-filc`, so the checks
-sit inside that code. Release 0.3.0 has the compiler, a
+sit inside that code. Release 0.3.1 has the compiler, a
 freestanding link, a startup file, constructors, a small libc, a
 small libdl, and a small libpthread compiled with `-filc`. The
 libc covers C-locale `string.h`, number conversion through
@@ -50,8 +50,12 @@ has `rand_r`, `srand48`, `lrand48`, `mrand48`, `drand48`,
 in `tests/filc/libc_qs_ok.c`. It also has `getopt`, `getopt_long`,
 `err`, `errx`, `warn`, `warnx`, `verr`, `verrx`, `vwarn`, and
 `vwarnx` in `tests/filc/libc_go_ok.c`. It also has `inet_pton` and
-`inet_ntop` in `tests/filc/libc_in_ok.c`. Names outside those tests
-are still missing. The destination remains programs, kernels, and
+`inet_ntop` in `tests/filc/libc_in_ok.c`. It also has `inet_aton`,
+`inet_ntoa`, and `inet_addr` in `tests/filc/libc_ia_ok.c`. It also
+has `daemon` in `tests/filc/libc_dm_ok.c`. It also has `getauxval`
+in `tests/filc/libc_ax_ok.c`. It also has `waitid` in
+`tests/filc/libc_wi_ok.c`. Names outside those tests are still
+missing. The destination remains programs, kernels, and
 desktops compiled with `-filc`.
 Ordinary `-filc` links the host copies. `lib/filc_rt.c` is compiled
 without `-filc`.
@@ -353,12 +357,12 @@ calls host libpthread. `tests/filc/pt_ok.c` prints `7`.
 
 | | |
 | --- | --- |
-| Fil-TCC | 0.3.0, git tag `v0.3.0` |
+| Fil-TCC | 0.3.1, git tag `v0.3.1` |
 | TinyCC base | 0.9.28rc |
 | Base commit | [`e23dabed154a8495f3ac1ff3cc9d04fa1c207893`](https://github.com/TinyCC/tinycc/commit/e23dabed154a8495f3ac1ff3cc9d04fa1c207893) (mob, 2026-10-16) |
 
 `tcc -dumpversion` prints `0.9.28rc`. `tcc -v` also prints
-`fil-tcc 0.3.0`. The base version is `VERSION` and, after
+`fil-tcc 0.3.1`. The base version is `VERSION` and, after
 `./configure`, `TCC_VERSION` in `config.h`. `FILTCC_VERSION` is in
 `tcc.h`.
 

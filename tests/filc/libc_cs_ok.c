@@ -71,7 +71,7 @@ int main(void)
     fill(buf, 64);
     errno = 7;
     if (confstr(_CS_GNU_LIBC_VERSION, (char *)buf, 64) != 13
-        || errno != 7 || !same((char *)buf, "filtcc 0.3.0"))
+        || errno != 7 || !same((char *)buf, "filtcc 0.3.1"))
         return 10;
     fill(buf, 64);
     errno = 7;

@@ -23,6 +23,8 @@ extern int filc_env_put(char *string);
 extern int filc_env_unset(const char *name);
 extern int filc_env_is_secure(void);
 extern unsigned long filc_page_size(void);
+extern int filc_aux_has(unsigned long type);
+extern unsigned long filc_aux_get(unsigned long type);
 extern void filc_set_ret(void *lower);
 extern void filc_panic(const char *msg);
 extern void *filc_map_publish(void *p, unsigned long length, int prot);
@@ -4785,6 +4787,22 @@ int waitpid(int pid, int *status, int options)
     return (int)r;
 }
 
+/* P_PID is 1. WEXITED is 4. The record is 128 bytes. A null record
+ * is passed through. The kernel writes the signal fields. */
+int waitid(int type, int id, void *info, int options)
+{
+    long r;
+
+    if (info)
+        filc_rw(info, 128);
+    r = filc_syscall(247, type, id, (long)info, options, 0, 0);
+    if (r < 0) {
+        filc_seterr((int)-r);
+        return -1;
+    }
+    return 0;
+}
+
 /* Names match the header enum. An unknown name is not a string. */
 static const char *filc_conf_text(int name)
 {
@@ -4794,9 +4812,9 @@ static const char *filc_conf_text(int name)
     case 1:
         return "POSIX_V6_LP64_OFF64";
     case 2:
-        return "filtcc 0.3.0";
+        return "filtcc 0.3.1";
     case 3:
-        return "filtcc 0.3.0";
+        return "filtcc 0.3.1";
     case 4:
         return "XBS5_LP64_OFF64";
     case 5:
@@ -5242,6 +5260,68 @@ int setsid(void)
     return (int)filc_iov_end(filc_syscall(112, 0, 0, 0, 0, 0, 0));
 }
 
+/* The parent of the fork exits without destructors. The child is a
+ * session. nochdir 0 changes to "/". noclose 0 points 0, 1, and 2 at
+ * /dev/null. O_RDWR is 2. */
+int daemon(int nochdir, int noclose)
+{
+    const char *root = "/";
+    const char *null = "/dev/null";
+    const char *p;
+    long r;
+    int fd;
+    int i;
+
+    r = filc_syscall(57, 0, 0, 0, 0, 0, 0);
+    if (r < 0) {
+        filc_seterr((int)-r);
+        return -1;
+    }
+    if (r > 0) {
+        filc_syscall(231, 0, 0, 0, 0, 0, 0);
+        for (;;)
+            ;
+    }
+    r = filc_syscall(112, 0, 0, 0, 0, 0, 0);
+    if (r < 0) {
+        filc_seterr((int)-r);
+        return -1;
+    }
+    if (!nochdir) {
+        p = root;
+        while (*p)
+            p++;
+        r = filc_syscall(80, (long)root, 0, 0, 0, 0, 0);
+        if (r < 0) {
+            filc_seterr((int)-r);
+            return -1;
+        }
+    }
+    if (!noclose) {
+        p = null;
+        while (*p)
+            p++;
+        r = filc_syscall(2, (long)null, 2, 0, 0, 0, 0);
+        if (r < 0) {
+            filc_seterr((int)-r);
+            return -1;
+        }
+        fd = (int)r;
+        for (i = 0; i < 3; i++) {
+            r = filc_syscall(33, fd, i, 0, 0, 0, 0);
+            if (r < 0) {
+                filc_seterr((int)-r);
+                if (fd > 2)
+                    filc_syscall(3, fd, 0, 0, 0, 0, 0);
+                return -1;
+            }
+        }
+        if (fd > 2)
+            filc_syscall(3, fd, 0, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
 int getpgid(int pid)
 {
     return (int)filc_iov_end(filc_syscall(121, pid, 0, 0, 0, 0, 0));
@@ -5327,6 +5407,17 @@ int nice(int inc)
 int getpagesize(void)
 {
     return (int)filc_page_size();
+}
+
+/* Integer auxiliary-vector values recorded at startup. A missing
+ * type, and every pointer entry, is ENOENT and returns 0. */
+unsigned long getauxval(unsigned long type)
+{
+    if (!filc_aux_has(type)) {
+        filc_seterr(2);
+        return 0;
+    }
+    return filc_aux_get(type);
 }
 
 static long filc_rlim_cur(int res, unsigned long *cur)
@@ -7461,4 +7552,169 @@ const char *inet_ntop(int af, const void *src, char *dst, unsigned size)
     for (i = 0; i <= n; i++)
         dst[i] = tmp[i];
     return dst;
+}
+
+/* One to four dotted parts. A leading 0 is octal and 0x is hex.
+ * The last part holds the bytes still open. Whitespace ends the
+ * text, and a bad text does not write. */
+
+static int filc_ipws(int c)
+{
+    return c == ' ' || (c >= 9 && c <= 13);
+}
+
+static int filc_ipdig(unsigned long *v, int base, int digit)
+{
+    if (*v > 0xfffffffful / (unsigned)base)
+        return 0;
+    if (*v == 0xfffffffful / (unsigned)base
+            && (unsigned)digit > 0xfffffffful % (unsigned)base)
+        return 0;
+    *v = *v * (unsigned)base + (unsigned)digit;
+    return 1;
+}
+
+static int filc_ipnum(const char **ps, unsigned *out)
+{
+    const char *s = *ps;
+    unsigned long v = 0;
+    int base = 10;
+    int digits = 0;
+
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        base = 16;
+        s += 2;
+    } else if (s[0] == '0')
+        base = 8;
+    if (base == 16) {
+        int h;
+
+        while ((h = filc_hexv(*s)) >= 0) {
+            if (!filc_ipdig(&v, 16, h))
+                return 0;
+            digits++;
+            s++;
+        }
+    } else if (base == 8) {
+        while (*s >= '0' && *s <= '7') {
+            if (!filc_ipdig(&v, 8, *s - '0'))
+                return 0;
+            digits++;
+            s++;
+        }
+        if (*s >= '8' && *s <= '9')
+            return 0;
+    } else {
+        if (*s < '0' || *s > '9')
+            return 0;
+        while (*s >= '0' && *s <= '9') {
+            if (!filc_ipdig(&v, 10, *s - '0'))
+                return 0;
+            digits++;
+            s++;
+        }
+    }
+    if (!digits)
+        return 0;
+    *out = (unsigned)v;
+    *ps = s;
+    return 1;
+}
+
+static int filc_aton(const char *s, unsigned char *d)
+{
+    unsigned p[4];
+    int n = 0;
+    int i;
+
+    for (;;) {
+        if (n == 4 || !filc_ipnum(&s, &p[n]))
+            return 0;
+        n++;
+        if (*s != '.')
+            break;
+        s++;
+    }
+    if (*s && !filc_ipws(*s))
+        return 0;
+    if (n == 1) {
+        d[0] = (unsigned char)(p[0] >> 24);
+        d[1] = (unsigned char)(p[0] >> 16);
+        d[2] = (unsigned char)(p[0] >> 8);
+        d[3] = (unsigned char)p[0];
+    } else if (n == 2) {
+        if (p[0] > 0xff || p[1] > 0xffffffu)
+            return 0;
+        d[0] = (unsigned char)p[0];
+        d[1] = (unsigned char)(p[1] >> 16);
+        d[2] = (unsigned char)(p[1] >> 8);
+        d[3] = (unsigned char)p[1];
+    } else if (n == 3) {
+        if (p[0] > 0xff || p[1] > 0xff || p[2] > 0xffffu)
+            return 0;
+        d[0] = (unsigned char)p[0];
+        d[1] = (unsigned char)p[1];
+        d[2] = (unsigned char)(p[2] >> 8);
+        d[3] = (unsigned char)p[2];
+    } else {
+        for (i = 0; i < 4; i++)
+            if (p[i] > 0xff)
+                return 0;
+        for (i = 0; i < 4; i++)
+            d[i] = (unsigned char)p[i];
+    }
+    return 1;
+}
+
+int inet_aton(const char *cp, void *dst)
+{
+    unsigned char tmp[4];
+    int i;
+
+    if (!filc_aton(cp, tmp))
+        return 0;
+    if (!dst)
+        return 1;
+    for (i = 0; i < 4; i++)
+        ((unsigned char *)dst)[i] = tmp[i];
+    return 1;
+}
+
+unsigned inet_addr(const char *cp)
+{
+    unsigned char tmp[4];
+
+    if (!filc_aton(cp, tmp))
+        return 0xffffffffu;
+    return (unsigned)tmp[0] | ((unsigned)tmp[1] << 8)
+        | ((unsigned)tmp[2] << 16) | ((unsigned)tmp[3] << 24);
+}
+
+struct filc_in_addr {
+    unsigned s_addr;
+};
+
+typedef char filc_in_addr_ok[(sizeof(struct filc_in_addr) == 4) ? 1 : -1];
+
+static char filc_ntoa_buf[16];
+
+/* The static text is sixteen bytes. A later call replaces it. */
+char *inet_ntoa(struct filc_in_addr in)
+{
+    unsigned char b[4];
+    unsigned a = in.s_addr;
+    int n = 0;
+    int i;
+
+    b[0] = (unsigned char)a;
+    b[1] = (unsigned char)(a >> 8);
+    b[2] = (unsigned char)(a >> 16);
+    b[3] = (unsigned char)(a >> 24);
+    for (i = 0; i < 4; i++) {
+        if (i)
+            filc_ntoa_buf[n++] = '.';
+        n += filc_putu(filc_ntoa_buf + n, b[i]);
+    }
+    filc_ntoa_buf[n] = 0;
+    return filc_ntoa_buf;
 }

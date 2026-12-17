@@ -3939,6 +3939,46 @@ void *filc_enter_main(int argc, char **argv)
 
 static int filc_env_secure;
 static unsigned long filc_page_sz = 4096;
+static unsigned long filc_aux_type[40];
+static unsigned long filc_aux_val[40];
+static int filc_aux_n;
+
+/* Pointer entries (program headers, the interpreter, platform
+ * strings, random bytes, the executable name) stay out. The value
+ * would be a raw address with no capability. */
+static int filc_aux_int(unsigned long type)
+{
+    switch (type) {
+    case 2: case 4: case 5: case 6: case 8: case 10:
+    case 11: case 12: case 13: case 14: case 16: case 17:
+    case 18: case 19: case 20: case 21: case 23: case 26:
+    case 27: case 28: case 29: case 30: case 34: case 35:
+    case 36: case 37: case 40: case 41: case 42: case 43:
+    case 44: case 45: case 46: case 47: case 51:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static void filc_aux_store(unsigned long type, unsigned long val)
+{
+    int i;
+
+    if (!filc_aux_int(type))
+        return;
+    for (i = 0; i < filc_aux_n; i++) {
+        if (filc_aux_type[i] == type) {
+            filc_aux_val[i] = val;
+            return;
+        }
+    }
+    if (filc_aux_n >= 40)
+        return;
+    filc_aux_type[filc_aux_n] = type;
+    filc_aux_val[filc_aux_n] = val;
+    filc_aux_n++;
+}
 
 void *filc_enter_envp(char **envp)
 {
@@ -3971,6 +4011,7 @@ void *filc_enter_envp(char **envp)
             filc_env_secure = val != 0;
         if (type == 6 && val && (val & (val - 1)) == 0)
             filc_page_sz = val;
+        filc_aux_store(type, val);
         av += 2;
     }
     return lower;
@@ -4090,6 +4131,26 @@ unsigned long filc_page_size(void)
     if (!p || (p & (p - 1)))
         return 4096;
     return p;
+}
+
+int filc_aux_has(unsigned long type)
+{
+    int i;
+
+    for (i = 0; i < filc_aux_n; i++)
+        if (filc_aux_type[i] == type)
+            return 1;
+    return 0;
+}
+
+unsigned long filc_aux_get(unsigned long type)
+{
+    int i;
+
+    for (i = 0; i < filc_aux_n; i++)
+        if (filc_aux_type[i] == type)
+            return filc_aux_val[i];
+    return 0;
 }
 
 static unsigned long filc_env_len(char **e)
