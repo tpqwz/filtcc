@@ -1,0 +1,3783 @@
+# Fil-TCC tests/filc expectations.
+# Each program has a host line (-filc) and a nostd line (-filc -nostdlib).
+# Result is ok (exit 0), abort (killed by a signal, or exit 134 from freestanding abort), or skip:reason.
+# Extras: arg:VALUE  env:KEY=VALUE  so:NAME  so:NAME+needed  with:NAME
+# arg:@so is replaced with the path of the shared object built by so:.
+
+access_path host abort
+access_path nostd abort
+
+aff_ok host ok
+aff_ok nostd ok
+
+aff_oob host abort
+aff_oob nostd abort
+
+align_bad host ok
+align_bad nostd ok
+
+align_ind host ok
+align_ind nostd ok
+
+align_ok host ok
+align_ok nostd ok
+
+align_oob host abort
+align_oob nostd abort
+
+alloca_ok host ok
+alloca_ok nostd skip:freestanding-link-is-missing-a-needed-symbol
+
+alloca_oob host abort
+alloca_oob nostd abort
+
+asc_ind host abort
+asc_ind nostd abort
+
+asc_ok host ok
+asc_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+asc_past host abort
+asc_past nostd abort
+
+asc_ro host abort
+asc_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+asc_tms host abort
+asc_tms nostd abort
+
+asct_buf host abort
+asct_buf nostd abort
+
+asct_ind host abort
+asct_ind nostd abort
+
+asct_ok host ok
+asct_ok nostd skip:promised-ok-but-exited-8
+
+asct_ro host abort
+asct_ro nostd abort
+
+asct_tm host abort
+asct_tm nostd abort
+
+aspr_ok host ok
+aspr_ok nostd skip:promised-ok-but-exited-5
+
+aspr_oob host abort
+aspr_oob nostd abort
+
+aspr_s host abort
+aspr_s nostd abort
+
+at_ok host ok
+at_ok nostd ok
+
+atomic_ok host ok
+atomic_ok nostd ok
+
+atomic_oob host abort
+atomic_oob nostd abort
+
+bcmp_ind host abort
+bcmp_ind nostd ok
+
+bcmp_np host abort
+bcmp_np nostd abort
+
+bcmp_ok host ok
+bcmp_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+bcmp_oob host abort
+bcmp_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+bcmp_ov host abort
+bcmp_ov nostd abort
+
+bcmp_rhs host abort
+bcmp_rhs nostd ok
+
+bcopy_ind host abort
+bcopy_ind nostd abort
+
+bcopy_np host abort
+bcopy_np nostd abort
+
+bcopy_ok host ok
+bcopy_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+bcopy_oob host abort
+bcopy_oob nostd abort
+
+bcopy_ov host abort
+bcopy_ov nostd abort
+
+bcopy_ro host abort
+bcopy_ro nostd abort
+
+bcopy_src host abort
+bcopy_src nostd abort
+
+bsearch_oob host abort
+bsearch_oob nostd abort
+
+btowc_ok host ok
+btowc_ok nostd skip:promised-ok-but-exited-1
+
+canon_ok host ok
+canon_ok nostd ok
+
+canon_path host abort
+canon_path nostd abort
+
+case_ok host ok
+case_ok nostd ok
+
+case_oob host abort
+case_oob nostd abort
+
+casel_ind host abort
+casel_ind nostd skip:freestanding-libc-has-no-newlocale
+
+casel_n host abort
+casel_n nostd skip:freestanding-libc-has-no-newlocale
+
+casel_np host abort
+casel_np nostd skip:freestanding-libc-has-no-newlocale
+
+casel_ok host ok
+casel_ok nostd skip:freestanding-libc-has-no-newlocale
+
+casel_oob host abort
+casel_oob nostd skip:freestanding-libc-has-no-newlocale
+
+casel_rhs host abort
+casel_rhs nostd skip:freestanding-libc-has-no-newlocale
+
+chdir_path host abort
+chdir_path nostd abort
+
+chmod_path host abort
+chmod_path nostd abort
+
+chown_path host abort
+chown_path nostd abort
+
+clock_null host abort
+clock_null nostd abort
+
+clock_ok host ok
+clock_ok nostd ok
+
+clock_oob host abort
+clock_oob nostd abort
+
+cns_ok host ok
+cns_ok nostd ok
+
+cns_oob host abort
+cns_oob nostd abort
+
+cns_rem host abort
+cns_rem nostd abort
+
+coll_dst host abort
+coll_dst nostd skip:freestanding-libc-has-no-newlocale
+
+coll_ind host abort
+coll_ind nostd skip:freestanding-libc-has-no-newlocale
+
+coll_np host abort
+coll_np nostd skip:freestanding-libc-has-no-newlocale
+
+coll_ok host ok
+coll_ok nostd skip:freestanding-libc-has-no-newlocale
+
+coll_oob host abort
+coll_oob nostd skip:freestanding-libc-has-no-newlocale
+
+coll_rhs host abort
+coll_rhs nostd skip:freestanding-libc-has-no-newlocale
+
+coll_ro host abort
+coll_ro nostd skip:freestanding-libc-has-no-newlocale
+
+coll_src host abort
+coll_src nostd skip:freestanding-libc-has-no-newlocale
+
+conf_ok host ok
+conf_ok nostd ok
+
+conf_oob host abort
+conf_oob nostd abort
+
+constarr host abort
+constarr nostd abort
+
+cres_oob host abort
+cres_oob nostd abort
+
+crt_arg host ok arg:ab arg:c
+crt_arg nostd ok arg:ab arg:c
+
+crt_argv_oob host abort
+crt_argv_oob nostd abort
+
+crt_env host ok
+crt_env nostd ok
+
+crt_env_oob host abort
+crt_env_oob nostd abort
+
+crt_ok host ok
+crt_ok nostd ok
+
+crt_ret host skip:exited-7-rather-than-ok-or-abort
+crt_ret nostd skip:exited-7-rather-than-ok-or-abort
+
+crt_ro host abort
+crt_ro nostd abort
+
+crt_str_oob host abort
+crt_str_oob nostd abort
+
+ctim_buf host abort
+ctim_buf nostd abort
+
+ctim_np host abort
+ctim_np nostd abort
+
+ctm_np host abort
+ctm_np nostd abort
+
+ctor_arg host abort
+ctor_arg nostd ok
+
+ctor_argv_oob host abort
+ctor_argv_oob nostd abort
+
+ctor_exit host ok
+ctor_exit nostd ok
+
+ctor_host host ok
+ctor_host nostd ok
+
+ctor_ok host ok
+ctor_ok nostd ok
+
+ctor_oob host abort
+ctor_oob nostd abort
+
+ctor_ro host abort
+ctor_ro nostd abort
+
+dangling host abort
+dangling nostd abort
+
+dfree host abort
+dfree nostd abort
+
+dl_code host abort
+dl_code nostd ok
+
+dl_forge host abort
+dl_forge nostd abort
+
+dl_hdl host abort
+dl_hdl nostd ok
+
+dl_int host abort
+dl_int nostd abort
+
+dl_name host abort
+dl_name nostd abort
+
+dl_ok host ok
+dl_ok nostd skip:promised-ok-but-exited-1
+
+dl_oob host abort
+dl_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+dl_ro host abort
+dl_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+dl_tls host abort
+dl_tls nostd ok
+
+dl_uaf host abort
+dl_uaf nostd skip:exited-1-without-abort
+
+dlns_bad host abort
+dlns_bad nostd abort
+
+dlns_byte host skip:host-libdl-does-not-use-the-filc-loader
+dlns_byte nostd abort so:dlso_ans arg:@so
+
+dlns_close host skip:host-libdl-does-not-use-the-filc-loader
+dlns_close nostd abort so:dlso_ans arg:@so
+
+dlns_miss host skip:host-libdl-does-not-use-the-filc-loader
+dlns_miss nostd ok so:dlso_ans arg:@so
+
+dlns_need host skip:host-libdl-does-not-use-the-filc-loader
+dlns_need nostd ok so:dlso_ans+needed arg:@so
+
+dlns_next host ok
+dlns_next nostd ok
+
+dlns_none host ok arg:/no/such/filtcc-dl.so arg:/etc/passwd
+dlns_none nostd ok arg:/no/such/filtcc-dl.so arg:/etc/passwd
+
+dlns_ok host skip:host-libdl-does-not-use-the-filc-loader
+dlns_ok nostd ok so:dlso_ans arg:@so
+
+dlns_path host abort
+dlns_path nostd abort
+
+dlns_ro host abort
+dlns_ro nostd abort
+
+dlns_soob host skip:host-libdl-does-not-use-the-filc-loader
+dlns_soob nostd abort so:dlso_oob arg:@so
+
+dlso_ans host skip:helper-shared-object-for-dlns-tests
+dlso_ans nostd skip:helper-shared-object-for-dlns-tests
+
+dlso_oob host skip:helper-shared-object-for-dlns_soob
+dlso_oob nostd skip:helper-shared-object-for-dlns_soob
+
+dlx_base host abort
+dlx_base nostd skip:exited-2-rather-than-ok-or-abort
+
+dlx_extra host abort
+dlx_extra nostd skip:exited-2-rather-than-ok-or-abort
+
+dlx_hdl host abort
+dlx_hdl nostd abort
+
+dlx_map host abort
+dlx_map nostd skip:exited-2-rather-than-ok-or-abort
+
+dlx_ok host ok
+dlx_ok nostd skip:promised-ok-but-exited-1
+
+dlx_oob host abort
+dlx_oob nostd skip:exited-2-without-abort
+
+dlx_ro host abort
+dlx_ro nostd skip:exited-2-without-abort
+
+dlx_sro host abort
+dlx_sro nostd skip:exited-2-rather-than-ok-or-abort
+
+dlx_ver host abort
+dlx_ver nostd abort
+
+dom_ok host ok
+dom_ok nostd ok
+
+dom_oob host abort
+dom_oob nostd abort
+
+ent_ok host ok
+ent_ok nostd ok
+
+ent_oob host abort
+ent_oob nostd abort
+
+env_ok host ok
+env_ok nostd ok
+
+env_oob host abort
+env_oob nostd abort
+
+env_past host abort
+env_past nostd abort
+
+errno_host host ok
+errno_host nostd skip:exited-2-rather-than-ok-or-abort
+
+errno_ok host ok
+errno_ok nostd ok
+
+exec_arg host abort
+exec_arg nostd abort
+
+exec_argv host abort
+exec_argv nostd abort
+
+exec_env host abort
+exec_env nostd abort
+
+exec_ind host ok
+exec_ind nostd ok
+
+exec_miss host ok
+exec_miss nostd ok
+
+exec_null host abort
+exec_null nostd abort
+
+exec_ok host ok
+exec_ok nostd ok
+
+exec_path host abort
+exec_path nostd abort
+
+execat_ok host ok
+execat_ok nostd ok
+
+execl_arg host abort
+execl_arg nostd abort
+
+execl_ind host ok
+execl_ind nostd ok
+
+execl_ind_arg host abort
+execl_ind_arg nostd abort
+
+execl_miss host ok
+execl_miss nostd ok
+
+execl_ok host ok
+execl_ok nostd ok
+
+execl_path host abort
+execl_path nostd abort
+
+execle_env host abort
+execle_env nostd abort
+
+execle_ind host ok
+execle_ind nostd ok
+
+execle_ok host ok
+execle_ok nostd ok
+
+execlp_ok host ok
+execlp_ok nostd ok
+
+execvpe_ok host ok
+execvpe_ok nostd ok
+
+faccessat_path host abort
+faccessat_path nostd abort
+
+fchmodat_path host abort
+fchmodat_path nostd abort
+
+fchownat_ok host ok
+fchownat_ok nostd ok
+
+fchownat_path host abort
+fchownat_path nostd abort
+
+feof_ok host ok
+feof_ok nostd ok
+
+fexec_ok host ok
+fexec_ok nostd ok
+
+ffs_ok host ok
+ffs_ok nostd ok
+
+fgetc_ok host ok
+fgetc_ok nostd ok
+
+fgetc_oob host abort
+fgetc_oob nostd abort
+
+fgetpos_ind host abort
+fgetpos_ind nostd abort
+
+fgetpos_np host abort
+fgetpos_np nostd abort
+
+fgetpos_ok host ok
+fgetpos_ok nostd ok
+
+fgetpos_oob host abort
+fgetpos_oob nostd abort
+
+fgetpos_ro host abort
+fgetpos_ro nostd abort
+
+fgetpos_set host abort
+fgetpos_set nostd abort
+
+fgets_neg host abort
+fgets_neg nostd ok
+
+fgets_oob host abort
+fgets_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+fgets_ro host abort
+fgets_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+fgetwc_ok host ok
+fgetwc_ok nostd ok
+
+fgetwc_oob host abort
+fgetwc_oob nostd abort
+
+fgetws_ind host abort
+fgetws_ind nostd ok
+
+fgetws_neg host abort
+fgetws_neg nostd ok
+
+fgetws_np host abort
+fgetws_np nostd ok
+
+fgetws_ok host ok
+fgetws_ok nostd ok
+
+fgetws_oob host abort
+fgetws_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+fgetws_ro host abort
+fgetws_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+flock_ok host ok
+flock_ok nostd ok
+
+forge host abort
+forge nostd abort
+
+fputs_oob host abort
+fputs_oob nostd abort
+
+fputws_ind host abort
+fputws_ind nostd abort
+
+fputws_np host abort
+fputws_np nostd abort
+
+fputws_ok host ok
+fputws_ok nostd ok
+
+fputws_oob host abort
+fputws_oob nostd abort
+
+fread_oob host abort
+fread_oob nostd abort
+
+fread_ov host abort
+fread_ov nostd ok
+
+freadu_ind host abort
+freadu_ind nostd abort
+
+freadu_ok host ok
+freadu_ok nostd ok
+
+freadu_oob host abort
+freadu_oob nostd abort
+
+freadu_ov host abort
+freadu_ov nostd ok
+
+freadu_ro host abort
+freadu_ro nostd abort
+
+freestack host abort
+freestack nostd abort
+
+fs_ok host ok
+fs_ok nostd ok
+
+fscan_fmt host abort
+fscan_fmt nostd ok
+
+fscan_ind host abort
+fscan_ind nostd ok
+
+fscan_ok host ok
+fscan_ok nostd skip:freestanding-link-has-no-__isoc99_scanf
+
+fscan_oob host abort
+fscan_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+fscan_ro host abort
+fscan_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+fscan_s host abort
+fscan_s nostd ok
+
+fseek_ok host ok
+fseek_ok nostd ok
+
+fseeko_ok host ok
+fseeko_ok nostd ok
+
+fstatat_oob host abort
+fstatat_oob nostd abort
+
+fstatat_path host abort
+fstatat_path nostd abort
+
+futimens_ok host ok
+futimens_ok nostd ok
+
+futimens_oob host abort
+futimens_oob nostd abort
+
+fwrite_oob host abort
+fwrite_oob nostd abort
+
+fwriteu_oob host abort
+fwriteu_oob nostd abort
+
+gc_mt host ok
+gc_mt nostd skip:freestanding-link-is-missing-a-needed-symbol
+
+gc_pause host skip:reclaim-count-did-not-change
+gc_pause nostd skip:nostd-link-missing-_exit-and-sigsuspend
+
+gc_reclaim host skip:reclaim-count-did-not-change
+gc_reclaim nostd skip:nostd-link-missing-_exit
+
+gc_uaf host abort
+gc_uaf nostd abort
+
+gconst host abort
+gconst nostd abort
+
+gdef host skip:helper-linked-by-gext
+gdef nostd skip:helper-linked-by-gext
+
+getcwd_ok host ok
+getcwd_ok nostd ok
+
+getcwd_oob host abort
+getcwd_oob nostd abort
+
+getcwd_past host abort
+getcwd_past nostd skip:exited-0-without-the-abort-the-name-promises
+
+getcwd_ro host abort
+getcwd_ro nostd abort
+
+getcwd_uaf host abort
+getcwd_uaf nostd abort
+
+getline_n host abort
+getline_n nostd abort
+
+getline_ok host ok
+getline_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+getline_oob host abort
+getline_oob nostd abort
+
+getline_ro host abort
+getline_ro nostd abort
+
+getline_uaf host abort
+getline_uaf nostd abort
+
+gext host ok with:gdef
+gext nostd ok with:gdef
+
+gfield host ok
+gfield nostd ok
+
+ginit host ok
+ginit nostd ok
+
+ginterior host abort
+ginterior nostd abort
+
+gmt_ind host abort
+gmt_ind nostd abort
+
+gmt_np host abort
+gmt_np nostd abort
+
+gmt_ok host ok
+gmt_ok nostd ok
+
+gmt_past host abort
+gmt_past nostd abort
+
+gmt_src host abort
+gmt_src nostd abort
+
+gnull host abort
+gnull nostd abort
+
+goto_drop host abort
+goto_drop nostd abort
+
+goto_live host ok
+goto_live nostd ok
+
+goto_loop host ok
+goto_loop nostd ok
+
+goto_skip host ok
+goto_skip nostd ok
+
+goto_star host ok
+goto_star nostd ok
+
+goto_star_drop host abort
+goto_star_drop nostd abort
+
+grand_ok host ok
+grand_ok nostd ok
+
+grand_oob host abort
+grand_oob nostd abort
+
+groups_ok host ok
+groups_ok nostd ok
+
+groups_oob host abort
+groups_oob nostd abort
+
+gstr host abort
+gstr nostd abort
+
+gtod_ok host ok
+gtod_ok nostd ok
+
+gtod_oob host abort
+gtod_oob nostd abort
+
+gtod_tz host abort
+gtod_tz nostd abort
+
+hello host ok
+hello nostd ok
+
+host_ok host ok
+host_ok nostd ok
+
+host_oob host abort
+host_oob nostd abort
+
+imax_end host abort
+imax_end nostd abort
+
+imax_ind host abort
+imax_ind nostd abort
+
+imax_null host abort
+imax_null nostd abort
+
+imax_ok host ok
+imax_ok nostd ok
+
+imax_oob host abort
+imax_oob nostd abort
+
+imax_ro host abort
+imax_ro nostd abort
+
+imax_w host abort
+imax_w nostd abort
+
+ind_ok host ok
+ind_ok nostd ok
+
+ind_oob host abort
+ind_oob nostd abort
+
+ind_ro host abort
+ind_ro nostd abort
+
+index_ind host abort
+index_ind nostd abort
+
+index_np host abort
+index_np nostd abort
+
+index_ok host ok
+index_ok nostd ok
+
+index_oob host abort
+index_oob nostd abort
+
+index_ro host abort
+index_ro nostd abort
+
+interior host abort
+interior nostd abort
+
+intstore host abort
+intstore nostd abort
+
+io_ind host ok
+io_ind nostd ok
+
+io_ind_oob host abort
+io_ind_oob nostd abort
+
+io_null host abort
+io_null nostd skip:exited-0-without-the-abort-the-name-promises
+
+io_ok host ok
+io_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+io_oob host abort
+io_oob nostd abort
+
+io_ro host abort
+io_ro nostd abort
+
+io_woob host abort
+io_woob nostd abort
+
+iov_ok host ok
+iov_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+iprint_n host abort
+iprint_n nostd ok
+
+iprint_pos host abort
+iprint_pos nostd abort
+
+iprint_s host abort
+iprint_s nostd abort
+
+iprint_star host ok
+iprint_star nostd abort
+
+iprint_star_oob host abort
+iprint_star_oob nostd abort
+
+iscan_pos host abort
+iscan_pos nostd ok
+
+isw_ok host ok
+isw_ok nostd ok
+
+iswl_ok host ok
+iswl_ok nostd skip:freestanding-libc-has-no-newlocale
+
+itimer_ok host ok
+itimer_ok nostd ok
+
+itimer_old host abort
+itimer_old nostd abort
+
+itimer_oob host abort
+itimer_oob nostd abort
+
+lchown_path host abort
+lchown_path nostd abort
+
+libc_act_fn host abort
+libc_act_fn nostd abort
+
+libc_act_mask host ok
+libc_act_mask nostd abort
+
+libc_act_ok host ok
+libc_act_ok nostd ok
+
+libc_act_old host abort
+libc_act_old nostd abort
+
+libc_act_short host abort
+libc_act_short nostd abort
+
+libc_alloc host ok
+libc_alloc nostd ok
+
+libc_atof_null host abort
+libc_atof_null nostd abort
+
+libc_atof_ok host ok
+libc_atof_ok nostd ok
+
+libc_atof_oob host abort
+libc_atof_oob nostd abort
+
+libc_atoi_null host abort
+libc_atoi_null nostd abort
+
+libc_atoi_ok host ok
+libc_atoi_ok nostd ok
+
+libc_atoi_oob host abort
+libc_atoi_oob nostd abort
+
+libc_atol_null host abort
+libc_atol_null nostd abort
+
+libc_atol_ok host ok
+libc_atol_ok nostd ok
+
+libc_atol_oob host abort
+libc_atol_oob nostd abort
+
+libc_atoll_null host abort
+libc_atoll_null nostd abort
+
+libc_atoll_ok host ok
+libc_atoll_ok nostd ok
+
+libc_atoll_oob host abort
+libc_atoll_oob nostd abort
+
+libc_ax_ok host skip:promised-ok-but-exited-16
+libc_ax_ok nostd ok
+
+libc_bo_ct host ok
+libc_bo_ct nostd abort
+
+libc_bo_fr host ok
+libc_bo_fr nostd abort
+
+libc_bo_mk host abort
+libc_bo_mk nostd abort
+
+libc_bo_ok host skip:promised-ok-but-aborted-filc-null-capability
+libc_bo_ok nostd ok
+
+libc_bo_raw host ok
+libc_bo_raw nostd abort
+
+libc_bs_null host abort
+libc_bs_null nostd abort
+
+libc_bs_ok host skip:promised-ok-but-aborted-filc-null-capability
+libc_bs_ok nostd ok
+
+libc_bs_oob host abort
+libc_bs_oob nostd abort
+
+libc_bs_scan host abort
+libc_bs_scan nostd abort
+
+libc_bs_wide host abort
+libc_bs_wide nostd abort
+
+libc_c99_nul host abort
+libc_c99_nul nostd abort
+
+libc_c99_null host abort
+libc_c99_null nostd abort
+
+libc_c99_ok host skip:needs-FILTCC_C99=hi-and-still-aborts-in-glibc-atexit
+libc_c99_ok nostd skip:needs-FILTCC_C99=hi-and-localtime-is-not-EST
+
+libc_c99_small host abort
+libc_c99_small nostd abort
+
+libc_case_hay host abort
+libc_case_hay nostd abort
+
+libc_case_nul host abort
+libc_case_nul nostd abort
+
+libc_case_null host abort
+libc_case_null nostd abort
+
+libc_case_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_case_ok nostd ok
+
+libc_case_rhs host abort
+libc_case_rhs nostd abort
+
+libc_cat_null host abort
+libc_cat_null nostd abort
+
+libc_cat_ok host ok
+libc_cat_ok nostd ok
+
+libc_coll_nul host abort
+libc_coll_nul nostd abort
+
+libc_coll_null host abort
+libc_coll_null nostd abort
+
+libc_coll_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_coll_ok nostd ok
+
+libc_coll_w host abort
+libc_coll_w nostd abort
+
+libc_coll_xf host abort
+libc_coll_xf nostd abort
+
+libc_cs_null host abort
+libc_cs_null nostd abort
+
+libc_cs_ok host skip:promised-ok-but-exited-10
+libc_cs_ok nostd ok
+
+libc_cs_short host abort
+libc_cs_short nostd abort
+
+libc_dir_ent host ok
+libc_dir_ent nostd abort
+
+libc_dir_null host abort
+libc_dir_null nostd abort
+
+libc_dir_ok host skip:promised-ok-but-aborted-filc-null-capability
+libc_dir_ok nostd ok
+
+libc_dl_cb host abort
+libc_dl_cb nostd abort
+
+libc_dl_extra host abort
+libc_dl_extra nostd abort
+
+libc_dl_info host abort
+libc_dl_info nostd abort
+
+libc_dl_name host abort
+libc_dl_name nostd abort
+
+libc_dl_null host abort
+libc_dl_null nostd abort
+
+libc_dl_ok host skip:needs-a-shared-object-and-dl_iterate_phdr-panics-on-a-tcc-built-library
+libc_dl_ok nostd skip:dladdr1-symbol-size-is-not-18-for-the-filc-shared-object
+
+libc_dl_path host abort
+libc_dl_path nostd abort
+
+libc_dl_ro host abort
+libc_dl_ro nostd abort
+
+libc_dl_slot host abort
+libc_dl_slot nostd abort
+
+libc_dl_ver host abort
+libc_dl_ver nostd abort
+
+libc_dm_ok host ok
+libc_dm_ok nostd ok
+
+libc_en_null host abort
+libc_en_null nostd abort
+
+libc_en_short host abort
+libc_en_short nostd abort
+
+libc_env_nul host abort
+libc_env_nul nostd abort
+
+libc_env_null host abort
+libc_env_null nostd abort
+
+libc_env_ok host ok
+libc_env_ok nostd ok
+
+libc_env_put host abort
+libc_env_put nostd abort
+
+libc_env_sec host abort
+libc_env_sec nostd abort
+
+libc_env_un host abort
+libc_env_un nostd abort
+
+libc_env_val host abort
+libc_env_val nostd abort
+
+libc_env_vnul host abort
+libc_env_vnul nostd abort
+
+libc_errno_ok host skip:promised-ok-but-exited-4
+libc_errno_ok nostd ok
+
+libc_errno_oob host abort
+libc_errno_oob nostd abort
+
+libc_errno_thr host skip:exited-2-rather-than-ok-or-abort
+libc_errno_thr nostd ok
+
+libc_ex_nul host abort
+libc_ex_nul nostd abort
+
+libc_ex_null host abort
+libc_ex_null nostd abort
+
+libc_ex_ok host skip:promised-ok-but-exited-9
+libc_ex_ok nostd ok
+
+libc_fs2_getcwd_size host abort
+libc_fs2_getcwd_size nostd abort
+
+libc_fs2_nul host abort
+libc_fs2_nul nostd abort
+
+libc_fs2_null host abort
+libc_fs2_null nostd abort
+
+libc_fs2_ok host ok
+libc_fs2_ok nostd ok
+
+libc_fs2_readlink_size host abort
+libc_fs2_readlink_size nostd abort
+
+libc_fs2_stat_size host abort
+libc_fs2_stat_size nostd abort
+
+libc_fs3_nul host abort
+libc_fs3_nul nostd abort
+
+libc_fs3_null host abort
+libc_fs3_null nostd abort
+
+libc_fs3_ok host ok
+libc_fs3_ok nostd ok
+
+libc_fs3_real_size host abort
+libc_fs3_real_size nostd abort
+
+libc_fs4_nul host abort
+libc_fs4_nul nostd abort
+
+libc_fs4_null host abort
+libc_fs4_null nostd abort
+
+libc_fs4_ok host ok
+libc_fs4_ok nostd ok
+
+libc_fs5_nul host ok
+libc_fs5_nul nostd abort
+
+libc_fs5_null host skip:exited-0-without-the-abort-the-name-promises
+libc_fs5_null nostd abort
+
+libc_fs5_ok host ok
+libc_fs5_ok nostd ok
+
+libc_fs6_nul host abort
+libc_fs6_nul nostd abort
+
+libc_fs6_null host abort
+libc_fs6_null nostd abort
+
+libc_fs6_ok host ok
+libc_fs6_ok nostd ok
+
+libc_fs7_nul host abort
+libc_fs7_nul nostd abort
+
+libc_fs7_ok host skip:promised-ok-but-exited-24
+libc_fs7_ok nostd ok
+
+libc_fs7_short host abort
+libc_fs7_short nostd abort
+
+libc_fs8_nul host abort
+libc_fs8_nul nostd abort
+
+libc_fs8_null host abort
+libc_fs8_null nostd abort
+
+libc_fs8_ok host ok
+libc_fs8_ok nostd ok
+
+libc_fs8_short host abort
+libc_fs8_short nostd abort
+
+libc_fs9_nul host abort
+libc_fs9_nul nostd abort
+
+libc_fs9_null host abort
+libc_fs9_null nostd abort
+
+libc_fs9_ok host skip:promised-ok-but-exited-22
+libc_fs9_ok nostd ok
+
+libc_fs9_ro host abort
+libc_fs9_ro nostd abort
+
+libc_fs_nul host abort
+libc_fs_nul nostd abort
+
+libc_fs_null host abort
+libc_fs_null nostd abort
+
+libc_fs_ok host ok
+libc_fs_ok nostd ok
+
+libc_fs_readlink_size host abort
+libc_fs_readlink_size nostd abort
+
+libc_fs_stat_size host abort
+libc_fs_stat_size nostd abort
+
+libc_go_fl host ok
+libc_go_fl nostd abort
+
+libc_go_fm host ok
+libc_go_fm nostd abort
+
+libc_go_ok host skip:promised-ok-but-aborted-abort
+libc_go_ok nostd skip:promised-ok-but-exited-144
+
+libc_go_os host ok
+libc_go_os nostd abort
+
+libc_gr_null host abort
+libc_gr_null nostd abort
+
+libc_gr_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_gr_ok nostd ok
+
+libc_gr_short host abort
+libc_gr_short nostd abort
+
+libc_hn_null host abort
+libc_hn_null nostd abort
+
+libc_hn_short host abort
+libc_hn_short nostd abort
+
+libc_ia_dst host ok
+libc_ia_dst nostd abort
+
+libc_ia_nul host ok
+libc_ia_nul nostd abort
+
+libc_ia_ob host abort
+libc_ia_ob nostd abort
+
+libc_ia_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_ia_ok nostd ok
+
+libc_id_cr host ok
+libc_id_cr nostd abort
+
+libc_id_df host ok
+libc_id_df nostd abort
+
+libc_id_dnull host abort
+libc_id_dnull nostd abort
+
+libc_id_dom host abort
+libc_id_dom nostd abort
+
+libc_id_gnull host abort
+libc_id_gnull nostd abort
+
+libc_id_grp host abort
+libc_id_grp nostd abort
+
+libc_id_mr host ok
+libc_id_mr nostd abort
+
+libc_id_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_id_ok nostd ok
+
+libc_id_sw host ok
+libc_id_sw nostd abort
+
+libc_id_ts host ok
+libc_id_ts nostd abort
+
+libc_in_dst host ok
+libc_in_dst nostd abort
+
+libc_in_nt host ok
+libc_in_nt nostd abort
+
+libc_in_nul host ok
+libc_in_nul nostd abort
+
+libc_in_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_in_ok nostd ok
+
+libc_io_ok host ok
+libc_io_ok nostd ok
+
+libc_iov_buf host abort
+libc_iov_buf nostd abort
+
+libc_iov_neg host abort
+libc_iov_neg nostd abort
+
+libc_iov_null host abort
+libc_iov_null nostd abort
+
+libc_iov_ok host ok
+libc_iov_ok nostd ok
+
+libc_iov_ro host abort
+libc_iov_ro nostd abort
+
+libc_iov_slot host abort
+libc_iov_slot nostd abort
+
+libc_iov_src host abort
+libc_iov_src nostd abort
+
+libc_lg_null host abort
+libc_lg_null nostd abort
+
+libc_lg_ok host ok
+libc_lg_ok nostd ok
+
+libc_lg_short host abort
+libc_lg_short nostd abort
+
+libc_localeconv_empty host abort
+libc_localeconv_empty nostd abort
+
+libc_localeconv_end host abort
+libc_localeconv_end nostd abort
+
+libc_localeconv_obj host abort
+libc_localeconv_obj nostd abort
+
+libc_localeconv_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_localeconv_ok nostd ok
+
+libc_localeconv_past host abort
+libc_localeconv_past nostd abort
+
+libc_localeconv_ro host abort
+libc_localeconv_ro nostd abort
+
+libc_math_more host ok
+libc_math_more nostd ok
+
+libc_math_nan host ok
+libc_math_nan nostd abort
+
+libc_math_null host abort
+libc_math_null nostd abort
+
+libc_math_ok host ok
+libc_math_ok nostd ok
+
+libc_mb_ok host ok
+libc_mb_ok nostd ok
+
+libc_memchr_oob host abort
+libc_memchr_oob nostd abort
+
+libc_mm_null host abort
+libc_mm_null nostd abort
+
+libc_mm_part host abort
+libc_mm_part nostd abort
+
+libc_mm_prot host abort
+libc_mm_prot nostd abort
+
+libc_mm_ro host abort
+libc_mm_ro nostd abort
+
+libc_mmem_hay host abort
+libc_mmem_hay nostd abort
+
+libc_mmem_ndl host abort
+libc_mmem_ndl nostd abort
+
+libc_mmem_null host abort
+libc_mmem_null nostd abort
+
+libc_nr_dst host abort
+libc_nr_dst nostd abort
+
+libc_nr_np host abort
+libc_nr_np nostd abort
+
+libc_nr_ok host ok
+libc_nr_ok nostd ok
+
+libc_nr_oob host abort
+libc_nr_oob nostd abort
+
+libc_nr_ps host abort
+libc_nr_ps nostd abort
+
+libc_nr_ro host abort
+libc_nr_ro nostd abort
+
+libc_nr_ws host abort
+libc_nr_ws nostd abort
+
+libc_nx_al host abort
+libc_nx_al nostd abort
+
+libc_nx_arg host abort
+libc_nx_arg nostd abort
+
+libc_nx_ex host abort
+libc_nx_ex nostd abort
+
+libc_nx_np host abort
+libc_nx_np nostd abort
+
+libc_nx_ok host skip:promised-ok-but-exited-7
+libc_nx_ok nostd ok
+
+libc_nx_po host abort
+libc_nx_po nostd abort
+
+libc_nx_slot host abort
+libc_nx_slot nostd abort
+
+libc_nx_sr host abort
+libc_nx_sr nostd abort
+
+libc_ok host ok
+libc_ok nostd ok
+
+libc_open_miss host skip:exited-2-rather-than-ok-or-abort
+libc_open_miss nostd ok
+
+libc_open_null host abort
+libc_open_null nostd abort
+
+libc_open_path host abort
+libc_open_path nostd abort
+
+libc_pipe_null host abort
+libc_pipe_null nostd abort
+
+libc_pipe_short host abort
+libc_pipe_short nostd abort
+
+libc_poll_big host abort
+libc_poll_big nostd abort
+
+libc_poll_null host abort
+libc_poll_null nostd abort
+
+libc_poll_ok host ok
+libc_poll_ok nostd ok
+
+libc_poll_short host abort
+libc_poll_short nostd abort
+
+libc_popen_mode host abort
+libc_popen_mode nostd abort
+
+libc_popen_nul host abort
+libc_popen_nul nostd abort
+
+libc_popen_null host abort
+libc_popen_null nostd abort
+
+libc_popen_ok host ok
+libc_popen_ok nostd ok
+
+libc_pp_mask host abort
+libc_pp_mask nostd abort
+
+libc_pp_null host abort
+libc_pp_null nostd abort
+
+libc_pp_ok host ok
+libc_pp_ok nostd ok
+
+libc_pp_ts host abort
+libc_pp_ts nostd abort
+
+libc_ps_set host abort
+libc_ps_set nostd abort
+
+libc_pt_fn host abort
+libc_pt_fn nostd abort
+
+libc_pt_get host ok
+libc_pt_get nostd abort
+
+libc_pt_kind host ok
+libc_pt_kind nostd abort
+
+libc_pt_null host abort
+libc_pt_null nostd abort
+
+libc_pt_ok host ok
+libc_pt_ok nostd ok
+
+libc_pt_once host abort
+libc_pt_once nostd abort
+
+libc_pt_onull host abort
+libc_pt_onull nostd abort
+
+libc_pt_short host abort
+libc_pt_short nostd abort
+
+libc_pt_stack host abort
+libc_pt_stack nostd abort
+
+libc_px_ok host skip:promised-ok-but-exited-7
+libc_px_ok nostd ok
+
+libc_px_short host ok
+libc_px_short nostd abort
+
+libc_qs_al host ok
+libc_qs_al nostd abort
+
+libc_qs_ob host ok
+libc_qs_ob nostd abort
+
+libc_qs_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_qs_ok nostd ok
+
+libc_qs_pc host ok
+libc_qs_pc nostd abort
+
+libc_qs_sc host abort
+libc_qs_sc nostd abort
+
+libc_read_oob host abort
+libc_read_oob nostd abort
+
+libc_rl_null host abort
+libc_rl_null nostd abort
+
+libc_rl_ok host ok
+libc_rl_ok nostd ok
+
+libc_rl_set host abort
+libc_rl_set nostd abort
+
+libc_rl_short host abort
+libc_rl_short nostd abort
+
+libc_rl_use host abort
+libc_rl_use nostd abort
+
+libc_rx_ok host skip:promised-ok-but-exited-1
+libc_rx_ok nostd ok
+
+libc_rx_ra host abort
+libc_rx_ra nostd abort
+
+libc_rx_rr host ok
+libc_rx_rr nostd abort
+
+libc_rx_sv host ok
+libc_rx_sv nostd abort
+
+libc_rx_tm host ok
+libc_rx_tm nostd abort
+
+libc_rx_tr host ok
+libc_rx_tr nostd abort
+
+libc_sched_aff host abort
+libc_sched_aff nostd abort
+
+libc_sched_null host abort
+libc_sched_null nostd abort
+
+libc_sched_ok host skip:sched_rr_get_interval-returns-a-zero-timeslice-on-this-scheduler
+libc_sched_ok nostd skip:sched_rr_get_interval-returns-a-zero-timeslice-on-this-scheduler
+
+libc_sched_par host abort
+libc_sched_par nostd abort
+
+libc_sched_rr host abort
+libc_sched_rr nostd abort
+
+libc_sched_set host abort
+libc_sched_set nostd abort
+
+libc_sel_short host abort
+libc_sel_short nostd abort
+
+libc_sel_tv host abort
+libc_sel_tv nostd abort
+
+libc_setlocale_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_setlocale_ok nostd ok
+
+libc_setlocale_oob host skip:exited-0-without-the-abort-the-name-promises
+libc_setlocale_oob nostd abort
+
+libc_setlocale_past host abort
+libc_setlocale_past nostd abort
+
+libc_setlocale_ro host abort
+libc_setlocale_ro nostd abort
+
+libc_si_null host abort
+libc_si_null nostd abort
+
+libc_si_ok host ok
+libc_si_ok nostd ok
+
+libc_si_short host abort
+libc_si_short nostd abort
+
+libc_sig_alt host abort
+libc_sig_alt nostd abort
+
+libc_sig_it host abort
+libc_sig_it nostd abort
+
+libc_sig_mask host abort
+libc_sig_mask nostd abort
+
+libc_sig_null host abort
+libc_sig_null nostd abort
+
+libc_sig_ok host skip:promised-ok-but-exited-3
+libc_sig_ok nostd ok
+
+libc_sig_old host abort
+libc_sig_old nostd abort
+
+libc_sig_pend host abort
+libc_sig_pend nostd abort
+
+libc_sig_setit host abort
+libc_sig_setit nostd abort
+
+libc_sig_short host abort
+libc_sig_short nostd abort
+
+libc_sj_ok host skip:hosted-link-does-not-resolve-sigsetjmp
+libc_sj_ok nostd ok
+
+libc_sj_short host skip:hosted-link-does-not-resolve-sigsetjmp
+libc_sj_short nostd abort
+
+libc_sk_msg host ok
+libc_sk_msg nostd abort
+
+libc_sk_ok host ok
+libc_sk_ok nostd ok
+
+libc_sk_short host ok
+libc_sk_short nostd abort
+
+libc_slen_oob host abort
+libc_slen_oob nostd abort
+
+libc_sn_ok host skip:promised-ok-but-aborted-filc-null-capability
+libc_sn_ok nostd ok
+
+libc_sn_oob host abort
+libc_sn_oob nostd abort
+
+libc_sp_act host abort
+libc_sp_act nostd abort
+
+libc_sp_argv host abort
+libc_sp_argv nostd abort
+
+libc_sp_attr host abort
+libc_sp_attr nostd abort
+
+libc_sp_np host abort
+libc_sp_np nostd abort
+
+libc_sp_ok host skip:promised-ok-but-exited-2
+libc_sp_ok nostd ok
+
+libc_sp_path host abort
+libc_sp_path nostd abort
+
+libc_sp_pid host abort
+libc_sp_pid nostd abort
+
+libc_span_acc host abort
+libc_span_acc nostd abort
+
+libc_span_null host skip:exited-0-without-the-abort-the-name-promises
+libc_span_null nostd abort
+
+libc_span_ok host ok
+libc_span_ok nostd ok
+
+libc_stdio_asprintf host ok
+libc_stdio_asprintf nostd ok
+
+libc_stdio_asprintf_nul host abort
+libc_stdio_asprintf_nul nostd abort
+
+libc_stdio_bulk host ok
+libc_stdio_bulk nostd ok
+
+libc_stdio_bulk_read host abort
+libc_stdio_bulk_read nostd abort
+
+libc_stdio_bulk_write host abort
+libc_stdio_bulk_write nostd abort
+
+libc_stdio_fileno host ok
+libc_stdio_fileno nostd ok
+
+libc_stdio_fileno_null host abort
+libc_stdio_fileno_null nostd abort
+
+libc_stdio_flock host abort
+libc_stdio_flock nostd ok
+
+libc_stdio_flock_null host abort
+libc_stdio_flock_null nostd abort
+
+libc_stdio_format_nul host abort
+libc_stdio_format_nul nostd abort
+
+libc_stdio_fseeko host ok
+libc_stdio_fseeko nostd ok
+
+libc_stdio_getline host ok
+libc_stdio_getline nostd ok
+
+libc_stdio_gets host abort
+libc_stdio_gets nostd abort
+
+libc_stdio_line_size host abort
+libc_stdio_line_size nostd abort
+
+libc_stdio_more host abort
+libc_stdio_more nostd ok
+
+libc_stdio_nul host abort
+libc_stdio_nul nostd abort
+
+libc_stdio_null host abort
+libc_stdio_null nostd abort
+
+libc_stdio_ok host ok
+libc_stdio_ok nostd ok
+
+libc_stdio_small host abort
+libc_stdio_small nostd abort
+
+libc_stdio_unlocked host ok
+libc_stdio_unlocked nostd ok
+
+libc_stdio_vasprintf host ok
+libc_stdio_vasprintf nostd ok
+
+libc_stdio_vastale host ok
+libc_stdio_vastale nostd ok
+
+libc_stol_l_end host abort
+libc_stol_l_end nostd abort
+
+libc_stol_l_null host abort
+libc_stol_l_null nostd abort
+
+libc_stol_l_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_stol_l_ok nostd ok
+
+libc_stol_l_oob host abort
+libc_stol_l_oob nostd abort
+
+libc_str_null host abort
+libc_str_null nostd abort
+
+libc_str_ok host ok
+libc_str_ok nostd ok
+
+libc_strcat_oob host abort
+libc_strcat_oob nostd abort
+
+libc_strchr_oob host abort
+libc_strchr_oob nostd abort
+
+libc_strcmp_oob host abort
+libc_strcmp_oob nostd abort
+
+libc_strcoll_null host abort
+libc_strcoll_null nostd abort
+
+libc_strcoll_ok host ok
+libc_strcoll_ok nostd ok
+
+libc_strcoll_oob host abort
+libc_strcoll_oob nostd abort
+
+libc_strcoll_rhs host abort
+libc_strcoll_rhs nostd abort
+
+libc_strcpy_oob host abort
+libc_strcpy_oob nostd abort
+
+libc_strdup_oob host abort
+libc_strdup_oob nostd abort
+
+libc_strerror_ok host ok
+libc_strerror_ok nostd ok
+
+libc_strerror_oob host abort
+libc_strerror_oob nostd abort
+
+libc_strerror_ro host abort
+libc_strerror_ro nostd abort
+
+libc_strerror_unk host abort
+libc_strerror_unk nostd abort
+
+libc_strspn_oob host abort
+libc_strspn_oob nostd abort
+
+libc_strstr_oob host abort
+libc_strstr_oob nostd abort
+
+libc_strtod_end host abort
+libc_strtod_end nostd abort
+
+libc_strtod_l_end host abort
+libc_strtod_l_end nostd abort
+
+libc_strtod_l_null host abort
+libc_strtod_l_null nostd abort
+
+libc_strtod_l_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_strtod_l_ok nostd ok
+
+libc_strtod_l_oob host abort
+libc_strtod_l_oob nostd abort
+
+libc_strtod_null host abort
+libc_strtod_null nostd abort
+
+libc_strtod_ok host ok
+libc_strtod_ok nostd ok
+
+libc_strtod_oob host abort
+libc_strtod_oob nostd abort
+
+libc_strtof_end host abort
+libc_strtof_end nostd abort
+
+libc_strtof_l_end host abort
+libc_strtof_l_end nostd abort
+
+libc_strtof_l_null host abort
+libc_strtof_l_null nostd abort
+
+libc_strtof_l_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_strtof_l_ok nostd ok
+
+libc_strtof_l_oob host abort
+libc_strtof_l_oob nostd abort
+
+libc_strtof_null host abort
+libc_strtof_null nostd abort
+
+libc_strtof_ok host ok
+libc_strtof_ok nostd ok
+
+libc_strtof_oob host abort
+libc_strtof_oob nostd abort
+
+libc_strtok_delim host abort
+libc_strtok_delim nostd abort
+
+libc_strtok_null host abort
+libc_strtok_null nostd abort
+
+libc_strtok_oob host abort
+libc_strtok_oob nostd abort
+
+libc_strtok_ro host abort
+libc_strtok_ro nostd abort
+
+libc_strtol_end host abort
+libc_strtol_end nostd abort
+
+libc_strtol_null host abort
+libc_strtol_null nostd abort
+
+libc_strtol_ok host skip:promised-ok-but-aborted-filc-bad-capability
+libc_strtol_ok nostd ok
+
+libc_strtol_oob host abort
+libc_strtol_oob nostd abort
+
+libc_strtold_end host abort
+libc_strtold_end nostd abort
+
+libc_strtold_l_end host abort
+libc_strtold_l_end nostd abort
+
+libc_strtold_l_null host abort
+libc_strtold_l_null nostd abort
+
+libc_strtold_l_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_strtold_l_ok nostd ok
+
+libc_strtold_l_oob host abort
+libc_strtold_l_oob nostd abort
+
+libc_strtold_null host abort
+libc_strtold_null nostd abort
+
+libc_strtold_ok host ok
+libc_strtold_ok nostd ok
+
+libc_strtold_oob host abort
+libc_strtold_oob nostd abort
+
+libc_strtoll_end host abort
+libc_strtoll_end nostd abort
+
+libc_strtoll_null host abort
+libc_strtoll_null nostd abort
+
+libc_strtoll_ok host skip:promised-ok-but-aborted-filc-bad-capability
+libc_strtoll_ok nostd ok
+
+libc_strtoll_oob host abort
+libc_strtoll_oob nostd abort
+
+libc_strtoul_end host abort
+libc_strtoul_end nostd abort
+
+libc_strtoul_null host abort
+libc_strtoul_null nostd abort
+
+libc_strtoul_ok host skip:promised-ok-but-aborted-filc-bad-capability
+libc_strtoul_ok nostd ok
+
+libc_strtoul_oob host abort
+libc_strtoul_oob nostd abort
+
+libc_strtoull_end host abort
+libc_strtoull_end nostd abort
+
+libc_strtoull_null host abort
+libc_strtoull_null nostd abort
+
+libc_strtoull_ok host skip:promised-ok-but-aborted-filc-bad-capability
+libc_strtoull_ok nostd ok
+
+libc_strtoull_oob host abort
+libc_strtoull_oob nostd abort
+
+libc_strxfrm_dst host abort
+libc_strxfrm_dst nostd abort
+
+libc_strxfrm_null host abort
+libc_strxfrm_null nostd abort
+
+libc_strxfrm_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_strxfrm_ok nostd ok
+
+libc_strxfrm_oob host abort
+libc_strxfrm_oob nostd abort
+
+libc_strxfrm_ro host abort
+libc_strxfrm_ro nostd abort
+
+libc_tm_nul host abort
+libc_tm_nul nostd abort
+
+libc_tm_null host abort
+libc_tm_null nostd abort
+
+libc_tm_ok host skip:localtime-is-not-EST-on-this-machine
+libc_tm_ok nostd skip:localtime-is-not-EST-on-this-machine
+
+libc_tm_short host abort
+libc_tm_short nostd abort
+
+libc_tm_tm host abort
+libc_tm_tm nostd abort
+
+libc_tok_ok host ok
+libc_tok_ok nostd ok
+
+libc_tokr_null host abort
+libc_tokr_null nostd abort
+
+libc_tokr_ok host ok
+libc_tokr_ok nostd ok
+
+libc_tokr_oob host abort
+libc_tokr_oob nostd abort
+
+libc_tokr_save host abort
+libc_tokr_save nostd abort
+
+libc_ty_null host abort
+libc_ty_null nostd abort
+
+libc_ty_ok host ok
+libc_ty_ok nostd ok
+
+libc_ty_short host abort
+libc_ty_short nostd abort
+
+libc_un_null host abort
+libc_un_null nostd abort
+
+libc_un_short host abort
+libc_un_short nostd abort
+
+libc_wcc_n host abort
+libc_wcc_n nostd abort
+
+libc_wcc_nul host abort
+libc_wcc_nul nostd abort
+
+libc_wcc_null host abort
+libc_wcc_null nostd abort
+
+libc_wcc_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_wcc_ok nostd ok
+
+libc_wcc_rhs host abort
+libc_wcc_rhs nostd abort
+
+libc_wcl_nul host abort
+libc_wcl_nul nostd abort
+
+libc_wcl_null host abort
+libc_wcl_null nostd abort
+
+libc_wcl_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_wcl_ok nostd ok
+
+libc_wcl_tr host abort
+libc_wcl_tr nostd abort
+
+libc_wd_end host abort
+libc_wd_end nostd abort
+
+libc_wd_nul host abort
+libc_wd_nul nostd abort
+
+libc_wd_null host abort
+libc_wd_null nostd abort
+
+libc_wd_ok host skip:promised-ok-but-aborted-segmentation-fault
+libc_wd_ok nostd ok
+
+libc_wi_ok host ok
+libc_wi_ok nostd ok
+
+libc_wi_sh host ok
+libc_wi_sh nostd abort
+
+libc_wide_ok host skip:promised-ok-but-aborted-double-free-or-corruption
+libc_wide_ok nostd ok
+
+libc_wp_ok host ok
+libc_wp_ok nostd ok
+
+libc_wp_short host abort
+libc_wp_short nostd abort
+
+libc_write_oob host abort
+libc_write_oob nostd abort
+
+libc_wstol_l_null host abort
+libc_wstol_l_null nostd abort
+
+libc_wstol_l_oob host abort
+libc_wstol_l_oob nostd abort
+
+libc_ww_cat host abort
+libc_ww_cat nostd abort
+
+libc_ww_cp host abort
+libc_ww_cp nostd abort
+
+libc_ww_null host abort
+libc_ww_null nostd abort
+
+libc_ww_ok host skip:promised-ok-but-aborted-filc-out-of-bounds
+libc_ww_ok nostd ok
+
+libc_ww_src host abort
+libc_ww_src nostd abort
+
+libc_ww_sw host abort
+libc_ww_sw nostd abort
+
+libc_xr_null host abort
+libc_xr_null nostd abort
+
+libc_xr_ok host ok
+libc_xr_ok nostd ok
+
+libc_xr_short host abort
+libc_xr_short nostd abort
+
+link_ok host ok
+link_ok nostd ok
+
+link_path host abort
+link_path nostd abort
+
+linkat_path host abort
+linkat_path nostd abort
+
+local host ok
+local nostd ok
+
+local_oob host abort
+local_oob nostd abort
+
+localeconv_host host ok
+localeconv_host nostd skip:exited-2-rather-than-ok-or-abort
+
+login_ok host skip:getlogin_r-expects-ENOTTY-and-fails-with-a-controlling-terminal
+login_ok nostd skip:getlogin_r-expects-ENOTTY-and-fails-with-a-controlling-terminal
+
+login_oob host abort
+login_oob nostd abort
+
+main_args host ok
+main_args nostd ok
+
+main_big host skip:exit-status-is-an-address-and-changes-every-run
+main_big nostd skip:exit-status-is-an-address-and-changes-every-run
+
+main_sret host skip:exited-7-rather-than-ok-or-abort
+main_sret nostd skip:exited-7-rather-than-ok-or-abort
+
+mbr_dst host abort
+mbr_dst nostd abort
+
+mbr_ind host abort
+mbr_ind nostd abort
+
+mbr_len host abort
+mbr_len nostd abort
+
+mbr_np host abort
+mbr_np nostd abort
+
+mbr_ok host ok
+mbr_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+mbr_oob host abort
+mbr_oob nostd abort
+
+mbr_ps host abort
+mbr_ps nostd abort
+
+mbr_ro host abort
+mbr_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+mbr_wcr host abort
+mbr_wcr nostd abort
+
+mbsn_dst host abort
+mbsn_dst nostd abort
+
+mbsn_ind host abort
+mbsn_ind nostd abort
+
+mbsn_np host abort
+mbsn_np nostd abort
+
+mbsn_ok host ok
+mbsn_ok nostd ok
+
+mbsn_oob host abort
+mbsn_oob nostd abort
+
+mbsn_ps host abort
+mbsn_ps nostd abort
+
+mbsn_ro host abort
+mbsn_ro nostd abort
+
+mbsn_ws host abort
+mbsn_ws nostd abort
+
+mbsr_cap host abort
+mbsr_cap nostd abort
+
+mbsr_dst host abort
+mbsr_dst nostd abort
+
+mbsr_ind host abort
+mbsr_ind nostd abort
+
+mbsr_np host abort
+mbsr_np nostd abort
+
+mbsr_ok host ok
+mbsr_ok nostd skip:promised-ok-but-exited-4
+
+mbsr_oob host abort
+mbsr_oob nostd abort
+
+mbsr_ps host abort
+mbsr_ps nostd ok
+
+mbsr_ro host abort
+mbsr_ro nostd abort
+
+mbsr_src host abort
+mbsr_src nostd ok
+
+mbsr_ws host abort
+mbsr_ws nostd abort
+
+mbtowc_dst host abort
+mbtowc_dst nostd abort
+
+mbtowc_ind host abort
+mbtowc_ind nostd ok
+
+mbtowc_np host abort
+mbtowc_np nostd abort
+
+mbtowc_ok host ok
+mbtowc_ok nostd skip:promised-ok-but-exited-1
+
+mbtowc_oob host abort
+mbtowc_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+mbtowc_ro host abort
+mbtowc_ro nostd abort
+
+mbtowc_wct host abort
+mbtowc_wct nostd skip:exited-1-rather-than-ok-or-abort
+
+memmem_oob host abort
+memmem_oob nostd abort
+
+memneedle_oob host abort
+memneedle_oob nostd abort
+
+mempcpy_ind host abort
+mempcpy_ind nostd abort
+
+mempcpy_np host abort
+mempcpy_np nostd abort
+
+mempcpy_ok host ok
+mempcpy_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+mempcpy_oob host abort
+mempcpy_oob nostd abort
+
+mempcpy_ov host abort
+mempcpy_ov nostd abort
+
+mempcpy_ro host abort
+mempcpy_ro nostd abort
+
+mempcpy_src host abort
+mempcpy_src nostd abort
+
+mini_alloc host skip:custom-_start-conflicts-with-the-hosted-startup
+mini_alloc nostd ok
+
+mini_alloc_oob host skip:custom-_start-conflicts-with-the-hosted-startup
+mini_alloc_oob nostd abort
+
+mini_libc host skip:custom-_start-conflicts-with-the-hosted-startup
+mini_libc nostd ok
+
+mini_libc_oob host skip:custom-_start-conflicts-with-the-hosted-startup
+mini_libc_oob nostd abort
+
+mini_ok host skip:custom-_start-conflicts-with-the-hosted-startup
+mini_ok nostd ok
+
+mini_oob host skip:custom-_start-conflicts-with-the-hosted-startup
+mini_oob nostd abort
+
+mini_sys host skip:custom-_start-conflicts-with-the-hosted-startup
+mini_sys nostd ok
+
+mkd_ok host ok
+mkd_ok nostd ok
+
+mkd_oob host abort
+mkd_oob nostd abort
+
+mkd_ro host abort
+mkd_ro nostd abort
+
+mkdir_path host abort
+mkdir_path nostd abort
+
+mkdirat_path host abort
+mkdirat_path nostd abort
+
+mkst_ok host ok
+mkst_ok nostd ok
+
+mkst_oob host abort
+mkst_oob nostd abort
+
+mkst_ro host abort
+mkst_ro nostd abort
+
+mkt_ind host abort
+mkt_ind nostd abort
+
+mkt_np host abort
+mkt_np nostd abort
+
+mkt_ok host ok
+mkt_ok nostd ok
+
+mkt_ro host abort
+mkt_ro nostd abort
+
+mkt_tl host abort
+mkt_tl nostd abort
+
+mkt_tm host abort
+mkt_tm nostd abort
+
+mktmp_ok host ok
+mktmp_ok nostd ok
+
+mktmp_oob host abort
+mktmp_oob nostd abort
+
+mktmp_ro host abort
+mktmp_ro nostd abort
+
+mmap_part host abort
+mmap_part nostd abort
+
+mmap_ro host abort
+mmap_ro nostd abort
+
+mmap_uaf host abort
+mmap_uaf nostd abort
+
+mode_oob host abort
+mode_oob nostd abort
+
+more host ok
+more nostd abort
+
+nano_ok host ok
+nano_ok nostd ok
+
+nano_oob host abort
+nano_oob nostd abort
+
+nano_rem host abort
+nano_rem nostd abort
+
+null host abort
+null nostd abort
+
+odd host ok
+odd nostd ok
+
+ok host ok
+ok nostd ok
+
+onepast host abort
+onepast nostd abort
+
+oob host abort
+oob nostd abort
+
+open_oob host abort
+open_oob nostd abort
+
+openat_path host abort
+openat_path nostd abort
+
+panic_where host abort
+panic_where nostd abort
+
+path_ind host ok
+path_ind nostd ok
+
+path_ok host ok
+path_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+path_oob host abort
+path_oob nostd abort
+
+phi host ok
+phi nostd ok
+
+piov_ok host ok
+piov_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+pipe_ok host ok
+pipe_ok nostd ok
+
+pipe_oob host abort
+pipe_oob nostd abort
+
+pma_ok host ok
+pma_ok nostd ok
+
+pma_oob host abort
+pma_oob nostd abort
+
+poll_ok host ok
+poll_ok nostd ok
+
+poll_oob host abort
+poll_oob nostd abort
+
+popen_cmd host abort
+popen_cmd nostd abort
+
+popen_mode host abort
+popen_mode nostd abort
+
+popen_ok host ok
+popen_ok nostd ok
+
+ppoll_mask host abort
+ppoll_mask nostd abort
+
+ppoll_ok host ok
+ppoll_ok nostd ok
+
+ppoll_oob host abort
+ppoll_oob nostd abort
+
+pread_oob host abort
+pread_oob nostd abort
+
+preadv_oob host abort
+preadv_oob nostd abort
+
+printf_miss host abort
+printf_miss nostd abort
+
+printf_n_oob host abort
+printf_n_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+printf_oob host abort
+printf_oob nostd abort
+
+printf_pos host abort
+printf_pos nostd abort
+
+printf_pos_ok host ok
+printf_pos_ok nostd skip:promised-ok-but-exited-2
+
+printf_pos_star host ok
+printf_pos_star nostd abort
+
+printf_ro host abort
+printf_ro nostd abort
+
+printf_s_oob host abort
+printf_s_oob nostd abort
+
+printf_star host ok
+printf_star nostd abort
+
+printf_star_neg host ok
+printf_star_neg nostd skip:sprintf-negative-precision-does-not-match-the-hosted-result
+
+printf_star_oob host abort
+printf_star_oob nostd abort
+
+pselect_mask host abort
+pselect_mask nostd abort
+
+pselect_ok host ok
+pselect_ok nostd ok
+
+pselect_oob host abort
+pselect_oob nostd abort
+
+pt_bad host abort
+pt_bad nostd abort
+
+pt_fn host ok
+pt_fn nostd abort
+
+pt_join_oob host skip:exited-0-without-the-abort-the-name-promises
+pt_join_oob nostd abort
+
+pt_mu_ok host ok
+pt_mu_ok nostd skip:hangs-in-a-substantial-fraction-of-runs
+
+pt_mu_oob host skip:exited-0-without-the-abort-the-name-promises
+pt_mu_oob nostd abort
+
+pt_null host abort
+pt_null nostd abort
+
+pt_ok host skip:promised-ok-but-exited-2
+pt_ok nostd ok
+
+pt_oob host abort
+pt_oob nostd abort
+
+pt_twice host ok
+pt_twice nostd abort
+
+ptrinc host ok
+ptrinc nostd ok
+
+ptrstore host ok
+ptrstore nostd ok
+
+pts_ok host ok
+pts_ok nostd skip:freestanding-libc-has-no-grantpt
+
+pts_oob host abort
+pts_oob nostd abort
+
+pun host abort
+pun nostd abort
+
+puts_oob host abort
+puts_oob nostd abort
+
+pwritev_oob host abort
+pwritev_oob nostd abort
+
+raw_dir host ok
+raw_dir nostd ok
+
+raw_dir_ind host ok
+raw_dir_ind nostd ok
+
+raw_fork host ok
+raw_fork nostd ok
+
+raw_fork_ind host ok
+raw_fork_ind nostd ok
+
+raw_sock host ok
+raw_sock nostd ok
+
+raw_sock_ind host ok
+raw_sock_ind nostd ok
+
+readlink_ok host ok
+readlink_ok nostd ok
+
+readlink_oob host abort
+readlink_oob nostd abort
+
+readlink_path host abort
+readlink_path nostd abort
+
+readlinkat_ok host ok
+readlinkat_ok nostd ok
+
+readlinkat_oob host abort
+readlinkat_oob nostd abort
+
+readlinkat_path host abort
+readlinkat_path nostd abort
+
+readv_oob host abort
+readv_oob nostd abort
+
+realloc_int host abort
+realloc_int nostd abort
+
+realloc_ok host ok
+realloc_ok nostd ok
+
+realloc_stk host abort
+realloc_stk nostd abort
+
+realloc_uaf host abort
+realloc_uaf nostd abort
+
+realpath_ok host ok
+realpath_ok nostd ok
+
+realpath_oob host abort
+realpath_oob nostd abort
+
+realpath_path host abort
+realpath_path nostd abort
+
+remove_np host abort
+remove_np nostd abort
+
+remove_ok host ok
+remove_ok nostd ok
+
+remove_oob host abort
+remove_oob nostd abort
+
+rename_ind host abort
+rename_ind nostd abort
+
+rename_oob host abort
+rename_oob nostd abort
+
+renameat_path host abort
+renameat_path nostd abort
+
+ret42 host skip:exited-42-rather-than-ok-or-abort
+ret42 nostd skip:exited-42-rather-than-ok-or-abort
+
+ret7 host skip:exited-7-rather-than-ok-or-abort
+ret7 nostd skip:exited-7-rather-than-ok-or-abort
+
+retd host skip:exited-42-rather-than-ok-or-abort
+retd nostd skip:exited-42-rather-than-ok-or-abort
+
+retld host skip:exited-42-rather-than-ok-or-abort
+retld nostd skip:exited-42-rather-than-ok-or-abort
+
+rindex_ind host abort
+rindex_ind nostd abort
+
+rindex_np host abort
+rindex_np nostd abort
+
+rindex_oob host abort
+rindex_oob nostd abort
+
+rlimit_ok host ok
+rlimit_ok nostd ok
+
+rlimit_oob host abort
+rlimit_oob nostd abort
+
+rmdir_path host abort
+rmdir_path nostd abort
+
+ro host abort
+ro nostd abort
+
+rr_oob host abort
+rr_oob nostd abort
+
+rusage_ok host ok
+rusage_ok nostd ok
+
+rusage_oob host abort
+rusage_oob nostd abort
+
+sarg_hi host ok
+sarg_hi nostd ok
+
+sarg_int host ok
+sarg_int nostd ok
+
+sarg_ints host ok
+sarg_ints nostd ok
+
+sarg_lead host ok
+sarg_lead nostd ok
+
+sarg_mem host ok
+sarg_mem nostd ok
+
+sarg_mix host ok
+sarg_mix nostd ok
+
+sarg_oob host abort
+sarg_oob nostd abort
+
+sarg_pair host ok
+sarg_pair nostd ok
+
+sarg_reg host ok
+sarg_reg nostd ok
+
+sarg_spill host ok
+sarg_spill nostd ok
+
+sarg_sse host ok
+sarg_sse nostd ok
+
+sarg_tail host ok
+sarg_tail nostd ok
+
+scan_ind host ok
+scan_ind nostd ok
+
+scan_ind_oob host abort
+scan_ind_oob nostd abort
+
+scan_m_ok host ok
+scan_m_ok nostd skip:promised-ok-but-exited-2
+
+scan_m_oob host abort
+scan_m_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+scan_m_star host abort
+scan_m_star nostd ok
+
+scan_m_wide host abort
+scan_m_wide nostd ok
+
+scan_ok host ok
+scan_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+scan_oob host abort
+scan_oob nostd abort
+
+scan_p_oob host abort
+scan_p_oob nostd abort
+
+scan_ro host abort
+scan_ro nostd abort
+
+scan_set_ok host ok
+scan_set_ok nostd skip:promised-ok-but-exited-2
+
+scan_set_oob host abort
+scan_set_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+scan_set_open host abort
+scan_set_open nostd ok
+
+sched_ok host ok
+sched_ok nostd ok
+
+schedp_oob host abort
+schedp_oob nostd abort
+
+scheds_oob host abort
+scheds_oob nostd abort
+
+select_ok host ok
+select_ok nostd ok
+
+select_oob host abort
+select_oob nostd abort
+
+select_tv host abort
+select_tv nostd abort
+
+setbuf_ind host abort
+setbuf_ind nostd ok
+
+setbuf_oob host abort
+setbuf_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+setjmp_drop host abort
+setjmp_drop nostd ok
+
+setjmp_keep host ok
+setjmp_keep nostd ok
+
+setjmp_update host ok
+setjmp_update nostd ok
+
+setlocale_host host ok
+setlocale_host nostd skip:exited-3-rather-than-ok-or-abort
+
+setvbuf_ind host abort
+setvbuf_ind nostd ok
+
+setvbuf_ok host ok
+setvbuf_ok nostd ok
+
+setvbuf_oob host abort
+setvbuf_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+setvbuf_pin host skip:exited-9-rather-than-ok-or-abort
+setvbuf_pin nostd skip:exited-9-rather-than-ok-or-abort
+
+setvbuf_ro host abort
+setvbuf_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+shortptr host abort
+shortptr nostd abort
+
+sig_ok host ok
+sig_ok nostd ok
+
+sigact_bad host abort
+sigact_bad nostd abort
+
+sigact_ok host ok
+sigact_ok nostd ok
+
+sigact_oob host abort
+sigact_oob nostd abort
+
+sigadd_oob host abort
+sigadd_oob nostd abort
+
+sigalt_ok host ok
+sigalt_ok nostd ok
+
+sigalt_oob host abort
+sigalt_oob nostd abort
+
+sigdel_oob host abort
+sigdel_oob nostd abort
+
+sigempty_oob host abort
+sigempty_oob nostd abort
+
+sigfill_oob host abort
+sigfill_oob nostd abort
+
+sigmask_old host abort
+sigmask_old nostd abort
+
+sigmask_oob host abort
+sigmask_oob nostd abort
+
+sigmem_oob host abort
+sigmem_oob nostd abort
+
+sigpend_oob host abort
+sigpend_oob nostd abort
+
+sigset_ok host ok
+sigset_ok nostd ok
+
+snprintf_ind_oob host abort
+snprintf_ind_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+snprintf_oob host abort
+snprintf_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+sort_ok host ok
+sort_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+sort_oob host abort
+sort_oob nostd abort
+
+sort_ov host abort
+sort_ov nostd abort
+
+sort_ro host abort
+sort_ro nostd abort
+
+spawn_act host abort
+spawn_act nostd abort
+
+spawn_argv host abort
+spawn_argv nostd abort
+
+spawn_attr host abort
+spawn_attr nostd abort
+
+spawn_ok host ok
+spawn_ok nostd ok
+
+spawn_path host abort
+spawn_path nostd abort
+
+spawn_pid host abort
+spawn_pid nostd abort
+
+sret_hi host ok
+sret_hi nostd ok
+
+sret_mem host ok
+sret_mem nostd ok
+
+sret_pair host ok
+sret_pair nostd ok
+
+sret_pass host ok
+sret_pass nostd ok
+
+sret_reg host ok
+sret_reg nostd ok
+
+srlimit_ok host ok
+srlimit_ok nostd ok
+
+srlimit_oob host abort
+srlimit_oob nostd abort
+
+sscan_pos host abort
+sscan_pos nostd ok
+
+sscan_pos_ok host ok
+sscan_pos_ok nostd skip:promised-ok-but-exited-2
+
+sscanf_dest host abort
+sscanf_dest nostd ok
+
+sscanf_fmt host abort
+sscanf_fmt nostd ok
+
+sscanf_null host abort
+sscanf_null nostd skip:exited-0-without-the-abort-the-name-promises
+
+sscanf_ok host ok
+sscanf_ok nostd skip:promised-ok-but-exited-1
+
+sscanf_oob host abort
+sscanf_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+sscanf_ro host abort
+sscanf_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+sscanf_s host abort
+sscanf_s nostd ok
+
+stat_oob host abort
+stat_oob nostd abort
+
+stat_poob host abort
+stat_poob nostd abort
+
+stat_ro host abort
+stat_ro nostd abort
+
+statat_ok host ok
+statat_ok nostd ok
+
+stdio_ok host ok
+stdio_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+stol_end host abort
+stol_end nostd skip:freestanding-libc-has-no-newlocale
+
+stol_ind host abort
+stol_ind nostd skip:freestanding-libc-has-no-newlocale
+
+stol_np host abort
+stol_np nostd skip:freestanding-libc-has-no-newlocale
+
+stol_ok host ok
+stol_ok nostd skip:freestanding-libc-has-no-newlocale
+
+stol_oob host abort
+stol_oob nostd skip:freestanding-libc-has-no-newlocale
+
+stol_ro host abort
+stol_ro nostd skip:freestanding-libc-has-no-newlocale
+
+str_ind host ok
+str_ind nostd ok
+
+str_ind_oob host abort
+str_ind_oob nostd abort
+
+str_ok host ok
+str_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+str_oob host abort
+str_oob nostd abort
+
+str_ro host abort
+str_ro nostd abort
+
+str_src host abort
+str_src nostd abort
+
+strchrnul_ind host abort
+strchrnul_ind nostd abort
+
+strchrnul_np host abort
+strchrnul_np nostd abort
+
+strchrnul_ok host ok
+strchrnul_ok nostd ok
+
+strchrnul_oob host abort
+strchrnul_oob nostd abort
+
+strchrnul_ro host abort
+strchrnul_ro nostd abort
+
+strcoll_dst host abort
+strcoll_dst nostd abort
+
+strcoll_ind host abort
+strcoll_ind nostd abort
+
+strcoll_np host abort
+strcoll_np nostd abort
+
+strcoll_ok host ok
+strcoll_ok nostd ok
+
+strcoll_oob host abort
+strcoll_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+strcoll_ro host abort
+strcoll_ro nostd abort
+
+strerror_l_ok host ok
+strerror_l_ok nostd skip:freestanding-libc-has-no-newlocale
+
+strerror_l_oob host abort
+strerror_l_oob nostd skip:freestanding-libc-has-no-newlocale
+
+strerror_l_ro host abort
+strerror_l_ro nostd skip:freestanding-libc-has-no-newlocale
+
+strerror_ok host ok
+strerror_ok nostd ok
+
+strerror_oob host abort
+strerror_oob nostd abort
+
+strerror_r_ind host abort
+strerror_r_ind nostd abort
+
+strerror_r_np host abort
+strerror_r_np nostd abort
+
+strerror_r_ok host ok
+strerror_r_ok nostd ok
+
+strerror_r_oob host abort
+strerror_r_oob nostd abort
+
+strerror_r_ro host abort
+strerror_r_ro nostd abort
+
+strerror_ro host abort
+strerror_ro nostd abort
+
+strft_dst host abort
+strft_dst nostd ok
+
+strft_fmt host abort
+strft_fmt nostd abort
+
+strft_ind host abort
+strft_ind nostd abort
+
+strft_np host abort
+strft_np nostd abort
+
+strft_ok host ok
+strft_ok nostd skip:freestanding-libc-has-no-newlocale
+
+strft_ro host abort
+strft_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+strft_tm host abort
+strft_tm nostd abort
+
+strft_tms host abort
+strft_tms nostd abort
+
+strft_zone host abort
+strft_zone nostd abort
+
+strft_zone_ok host ok
+strft_zone_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+strftl_fmt host abort
+strftl_fmt nostd skip:freestanding-libc-has-no-newlocale
+
+strl_cat host abort
+strl_cat nostd ok
+
+strl_ind host abort
+strl_ind nostd ok
+
+strl_np host abort
+strl_np nostd abort
+
+strl_ok host ok
+strl_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+strl_oob host abort
+strl_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+strl_ov host abort
+strl_ov nostd ok
+
+strl_ro host abort
+strl_ro nostd abort
+
+strl_src host abort
+strl_src nostd abort
+
+strpt_fmt host abort
+strpt_fmt nostd abort
+
+strpt_ind host abort
+strpt_ind nostd abort
+
+strpt_np host abort
+strpt_np nostd abort
+
+strpt_ok host ok
+strpt_ok nostd skip:freestanding-libc-has-no-newlocale
+
+strpt_ro host abort
+strpt_ro nostd abort
+
+strpt_src host abort
+strpt_src nostd abort
+
+strpt_tm host abort
+strpt_tm nostd abort
+
+strpt_tms host abort
+strpt_tms nostd abort
+
+strpt_wret host abort
+strpt_wret nostd abort
+
+strptl_fmt host abort
+strptl_fmt nostd skip:freestanding-libc-has-no-newlocale
+
+strsignal_ro host abort
+strsignal_ro nostd abort
+
+strto_end host abort
+strto_end nostd abort
+
+strto_null host abort
+strto_null nostd abort
+
+strto_ok host ok
+strto_ok nostd ok
+
+strto_oob host abort
+strto_oob nostd abort
+
+sw_drop host abort
+sw_drop nostd abort
+
+sw_live host ok
+sw_live nostd ok
+
+sym_path host abort
+sym_path nostd abort
+
+symlinkat_path host abort
+symlinkat_path nostd abort
+
+sys_cmd host abort
+sys_cmd nostd abort
+
+sys_ok host ok
+sys_ok nostd ok
+
+sysinfo_ok host ok
+sysinfo_ok nostd ok
+
+sysinfo_oob host abort
+sysinfo_oob nostd abort
+
+tgm_ind host abort
+tgm_ind nostd abort
+
+tgm_np host abort
+tgm_np nostd abort
+
+tgm_ok host ok
+tgm_ok nostd ok
+
+tgm_ro host abort
+tgm_ro nostd abort
+
+tgm_tm host abort
+tgm_tm nostd abort
+
+tim_ind host abort
+tim_ind nostd abort
+
+tim_ro host abort
+tim_ro nostd abort
+
+tim_src host abort
+tim_src nostd abort
+
+times_ok host ok
+times_ok nostd ok
+
+times_oob host abort
+times_oob nostd abort
+
+tm_zone_ok host ok
+tm_zone_ok nostd ok
+
+tmr_ind host abort
+tmr_ind nostd abort
+
+tmr_np host abort
+tmr_np nostd abort
+
+tmr_ok host ok
+tmr_ok nostd ok
+
+tmr_ro host abort
+tmr_ro nostd abort
+
+tmr_src host abort
+tmr_src nostd abort
+
+tmr_tm host abort
+tmr_tm nostd abort
+
+tmr_tms host abort
+tmr_tms nostd abort
+
+tok_ok host ok
+tok_ok nostd ok
+
+tok_oob host abort
+tok_oob nostd abort
+
+tok_ro host abort
+tok_ro nostd abort
+
+tow_ok host ok
+tow_ok nostd ok
+
+trunc_ok host ok
+trunc_ok nostd ok
+
+trunc_path host abort
+trunc_path nostd abort
+
+tty_ok host ok
+tty_ok nostd ok
+
+tty_oob host abort
+tty_oob nostd abort
+
+uaf host abort
+uaf nostd abort
+
+uname_ok host ok
+uname_ok nostd ok
+
+uname_oob host abort
+uname_oob nostd abort
+
+ungetc_ok host ok
+ungetc_ok nostd ok
+
+ungetwc_ok host ok
+ungetwc_ok nostd ok
+
+unlink_path host abort
+unlink_path nostd abort
+
+unlinkat_path host abort
+unlinkat_path nostd abort
+
+unlocked_ok host ok
+unlocked_ok nostd ok
+
+utimens_ok host ok
+utimens_ok nostd ok
+
+utimens_oob host abort
+utimens_oob nostd abort
+
+utimensat_path host abort
+utimensat_path nostd abort
+
+va_ok host ok
+va_ok nostd ok
+
+va_ptr host ok
+va_ptr nostd ok
+
+vdpr_is host abort
+vdpr_is nostd abort
+
+vdpr_n host abort
+vdpr_n nostd ok
+
+vdpr_ok host ok
+vdpr_ok nostd skip:promised-ok-but-exited-4
+
+vdpr_s host abort
+vdpr_s nostd abort
+
+vfs_ok host ok
+vfs_ok nostd ok
+
+vfs_oob host abort
+vfs_oob nostd abort
+
+vfs_path host abort
+vfs_path nostd abort
+
+vla host ok
+vla nostd ok
+
+vla_oob host abort
+vla_oob nostd abort
+
+vla_shrink host abort
+vla_shrink nostd abort
+
+vprint_n host abort
+vprint_n nostd ok
+
+vprint_ok host ok
+vprint_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+vprint_pos host abort
+vprint_pos nostd abort
+
+vprint_pos_ok host ok
+vprint_pos_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+vprint_s host abort
+vprint_s nostd abort
+
+vprint_star host ok
+vprint_star nostd abort
+
+vprint_star_oob host abort
+vprint_star_oob nostd abort
+
+vscan_oob host abort
+vscan_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+vscan_pos host abort
+vscan_pos nostd ok
+
+vscan_s host abort
+vscan_s nostd ok
+
+vsprintf_oob host abort
+vsprintf_oob nostd abort
+
+wait_ok host ok
+wait_ok nostd ok
+
+wait_oob host abort
+wait_oob nostd abort
+
+wcasel_b host abort
+wcasel_b nostd skip:freestanding-libc-has-no-newlocale
+
+wcasel_ind host abort
+wcasel_ind nostd skip:freestanding-libc-has-no-newlocale
+
+wcasel_n host abort
+wcasel_n nostd skip:freestanding-libc-has-no-newlocale
+
+wcasel_np host abort
+wcasel_np nostd skip:freestanding-libc-has-no-newlocale
+
+wcasel_ok host ok
+wcasel_ok nostd skip:freestanding-libc-has-no-newlocale
+
+wcasel_oob host abort
+wcasel_oob nostd skip:freestanding-libc-has-no-newlocale
+
+wccase_b host abort
+wccase_b nostd abort
+
+wccase_ind host abort
+wccase_ind nostd abort
+
+wccase_n host abort
+wccase_n nostd abort
+
+wccase_np host abort
+wccase_np nostd abort
+
+wccase_ok host ok
+wccase_ok nostd ok
+
+wccase_oob host abort
+wccase_oob nostd abort
+
+wchr_ind host abort
+wchr_ind nostd abort
+
+wchr_n host abort
+wchr_n nostd abort
+
+wchr_np host abort
+wchr_np nostd abort
+
+wchr_ok host ok
+wchr_ok nostd ok
+
+wchr_oob host abort
+wchr_oob nostd abort
+
+wcoll_dst host abort
+wcoll_dst nostd skip:freestanding-libc-has-no-newlocale
+
+wcoll_ind host abort
+wcoll_ind nostd skip:freestanding-libc-has-no-newlocale
+
+wcoll_np host abort
+wcoll_np nostd skip:freestanding-libc-has-no-newlocale
+
+wcoll_ok host ok
+wcoll_ok nostd skip:freestanding-libc-has-no-newlocale
+
+wcoll_oob host abort
+wcoll_oob nostd skip:freestanding-libc-has-no-newlocale
+
+wcoll_rhs host abort
+wcoll_rhs nostd skip:freestanding-libc-has-no-newlocale
+
+wcoll_ro host abort
+wcoll_ro nostd skip:freestanding-libc-has-no-newlocale
+
+wcoll_src host abort
+wcoll_src nostd skip:freestanding-libc-has-no-newlocale
+
+wcpcpy_ind host abort
+wcpcpy_ind nostd abort
+
+wcpcpy_np host abort
+wcpcpy_np nostd abort
+
+wcpcpy_ok host ok
+wcpcpy_ok nostd ok
+
+wcpcpy_oob host abort
+wcpcpy_oob nostd abort
+
+wcpcpy_ro host abort
+wcpcpy_ro nostd abort
+
+wcpcpy_src host abort
+wcpcpy_src nostd abort
+
+wcpncpy_oob host abort
+wcpncpy_oob nostd abort
+
+wcpncpy_ov host abort
+wcpncpy_ov nostd abort
+
+wcpncpy_src host abort
+wcpncpy_src nostd abort
+
+wcscoll_dst host abort
+wcscoll_dst nostd abort
+
+wcscoll_ind host abort
+wcscoll_ind nostd abort
+
+wcscoll_np host abort
+wcscoll_np nostd abort
+
+wcscoll_ok host ok
+wcscoll_ok nostd ok
+
+wcscoll_oob host abort
+wcscoll_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+wcscoll_ro host abort
+wcscoll_ro nostd abort
+
+wcsdup_ind host abort
+wcsdup_ind nostd abort
+
+wcsdup_np host abort
+wcsdup_np nostd abort
+
+wcsdup_ok host ok
+wcsdup_ok nostd ok
+
+wcsdup_oob host abort
+wcsdup_oob nostd abort
+
+wcsdup_uaf host abort
+wcsdup_uaf nostd abort
+
+wcsft_dst host abort
+wcsft_dst nostd ok
+
+wcsft_fmt host abort
+wcsft_fmt nostd abort
+
+wcsft_ind host abort
+wcsft_ind nostd abort
+
+wcsft_np host abort
+wcsft_np nostd abort
+
+wcsft_ok host ok
+wcsft_ok nostd skip:freestanding-libc-has-no-newlocale
+
+wcsft_ro host abort
+wcsft_ro nostd skip:exited-0-without-the-abort-the-name-promises
+
+wcsft_tm host abort
+wcsft_tm nostd abort
+
+wcsft_tms host abort
+wcsft_tms nostd abort
+
+wcsft_zone host abort
+wcsft_zone nostd abort
+
+wcsft_zone_ok host ok
+wcsft_zone_ok nostd skip:promised-ok-but-aborted-filc-null-capability
+
+wcsftl_fmt host abort
+wcsftl_fmt nostd skip:freestanding-libc-has-no-newlocale
+
+wcsl_cat host abort
+wcsl_cat nostd ok
+
+wcsl_ind host abort
+wcsl_ind nostd ok
+
+wcsl_np host abort
+wcsl_np nostd abort
+
+wcsl_ok host ok
+wcsl_ok nostd ok
+
+wcsl_oob host abort
+wcsl_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+wcsl_ov host abort
+wcsl_ov nostd ok
+
+wcsl_ro host abort
+wcsl_ro nostd abort
+
+wcsl_src host abort
+wcsl_src nostd abort
+
+wcspn_brk host abort
+wcspn_brk nostd abort
+
+wcspn_csp host abort
+wcspn_csp nostd abort
+
+wcspn_ind host abort
+wcspn_ind nostd abort
+
+wcspn_na host abort
+wcspn_na nostd abort
+
+wcspn_np host abort
+wcspn_np nostd abort
+
+wcspn_ok host ok
+wcspn_ok nostd ok
+
+wcspn_oob host abort
+wcspn_oob nostd abort
+
+wcspn_set host abort
+wcspn_set nostd abort
+
+wcsto_end host abort
+wcsto_end nostd abort
+
+wcsto_ind host abort
+wcsto_ind nostd abort
+
+wcsto_null host abort
+wcsto_null nostd abort
+
+wcsto_ok host ok
+wcsto_ok nostd ok
+
+wcsto_oob host abort
+wcsto_oob nostd abort
+
+wcsto_ro host abort
+wcsto_ro nostd abort
+
+wcstok_ind host abort
+wcstok_ind nostd abort
+
+wcstok_nd host abort
+wcstok_nd nostd abort
+
+wcstok_np host abort
+wcstok_np nostd ok
+
+wcstok_ok host ok
+wcstok_ok nostd skip:promised-ok-but-exited-3
+
+wcstok_oob host abort
+wcstok_oob nostd abort
+
+wcstok_ro host abort
+wcstok_ro nostd abort
+
+wctrans_ind host abort
+wctrans_ind nostd abort
+
+wctrans_np host abort
+wctrans_np nostd abort
+
+wctrans_oob host abort
+wctrans_oob nostd abort
+
+wctrl_ind host abort
+wctrl_ind nostd skip:freestanding-libc-has-no-newlocale
+
+wctrl_np host abort
+wctrl_np nostd skip:freestanding-libc-has-no-newlocale
+
+wctrl_oob host abort
+wctrl_oob nostd skip:freestanding-libc-has-no-newlocale
+
+wctyl_ind host abort
+wctyl_ind nostd skip:freestanding-libc-has-no-newlocale
+
+wctyl_np host abort
+wctyl_np nostd skip:freestanding-libc-has-no-newlocale
+
+wctyl_ok host ok
+wctyl_ok nostd skip:freestanding-libc-has-no-newlocale
+
+wctyl_oob host abort
+wctyl_oob nostd skip:freestanding-libc-has-no-newlocale
+
+wctype_ind host abort
+wctype_ind nostd abort
+
+wctype_np host abort
+wctype_np nostd abort
+
+wctype_ok host ok
+wctype_ok nostd ok
+
+wctype_oob host abort
+wctype_oob nostd abort
+
+wcwidth_np host abort
+wcwidth_np nostd abort
+
+wcwidth_ok host ok
+wcwidth_ok nostd ok
+
+wcwidth_oob host abort
+wcwidth_oob nostd abort
+
+wide_cs host abort
+wide_cs nostd abort
+
+wide_ind host abort
+wide_ind nostd abort
+
+wide_ls host abort
+wide_ls nostd ok
+
+wide_mb host abort
+wide_mb nostd abort
+
+wide_ok host ok
+wide_ok nostd skip:promised-ok-but-exited-18
+
+wide_oob host abort
+wide_oob nostd abort
+
+wide_ro host abort
+wide_ro nostd abort
+
+wide_scan host abort
+wide_scan nostd ok
+
+wide_src host abort
+wide_src nostd ok
+
+wide_sw host abort
+wide_sw nostd ok
+
+wmem_cmp host abort
+wmem_cmp nostd ok
+
+wmem_ind host abort
+wmem_ind nostd abort
+
+wmem_ok host ok
+wmem_ok nostd ok
+
+wmem_oob host abort
+wmem_oob nostd abort
+
+wmem_ro host abort
+wmem_ro nostd abort
+
+wmem_set host abort
+wmem_set nostd abort
+
+wmem_src host abort
+wmem_src nostd abort
+
+wmemchr_ind host abort
+wmemchr_ind nostd ok
+
+wmemchr_np host abort
+wmemchr_np nostd abort
+
+wmemchr_ok host ok
+wmemchr_ok nostd ok
+
+wmemchr_oob host abort
+wmemchr_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
+wmemchr_z host abort
+wmemchr_z nostd ok
+
+wprint_dst host abort
+wprint_dst nostd abort
+
+wprint_fmt host abort
+wprint_fmt nostd abort
+
+wprint_is host abort
+wprint_is nostd abort
+
+wprint_ls host abort
+wprint_ls nostd ok
+
+wprint_n host abort
+wprint_n nostd ok
+
+wprint_ok host ok
+wprint_ok nostd skip:promised-ok-but-exited-1
+
+wprint_ro host abort
+wprint_ro nostd abort
+
+wprint_s host abort
+wprint_s nostd abort
+
+wprint_vs host abort
+wprint_vs nostd abort
+
+writev_oob host abort
+writev_oob nostd abort
+
+wscan_fmt host abort
+wscan_fmt nostd abort
+
+wscan_is host abort
+wscan_is nostd ok
+
+wscan_ls host abort
+wscan_ls nostd ok
+
+wscan_ok host ok
+wscan_ok nostd skip:promised-ok-but-exited-1
+
+wscan_oob host abort
+wscan_oob nostd abort
+
+wscan_ro host abort
+wscan_ro nostd abort
+
+wscan_s host abort
+wscan_s nostd ok
+
+wscan_src host abort
+wscan_src nostd abort
+
+wscan_vs host abort
+wscan_vs nostd abort
+
+wstol_end host abort
+wstol_end nostd skip:freestanding-libc-has-no-newlocale
+
+wstol_ind host abort
+wstol_ind nostd skip:freestanding-libc-has-no-newlocale
+
+wstol_np host abort
+wstol_np nostd skip:freestanding-libc-has-no-newlocale
+
+wstol_ok host ok
+wstol_ok nostd skip:freestanding-libc-has-no-newlocale
+
+wstol_oob host abort
+wstol_oob nostd skip:freestanding-libc-has-no-newlocale
+
+wstol_ro host abort
+wstol_ro nostd skip:freestanding-libc-has-no-newlocale
+

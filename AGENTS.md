@@ -10,7 +10,7 @@ make
 make test
 ```
 
-`make test` is the TinyCC suite and the proof for a change outside `-filc`. The `-filc` programs live in `tests/filc/`. A change to that mode is proved by compiling those programs with `./tcc -filc`. `-filc` is not full Fil-C.
+`make test` is the TinyCC suite and the proof for a change outside `-filc`. `make test-filc` runs `tests/filc-test.sh` against `tests/filc/EXPECT` and is the proof for a `-filc` change. `-filc` is not full Fil-C.
 
 `lib/filc_rt.c` is compiled without `-filc`. Leave `libtcc1.a` uninstrumented so ordinary programs and `make test` still link.
 
