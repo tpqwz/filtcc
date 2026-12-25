@@ -42,6 +42,7 @@ SRC="$ROOT/tests/filc"
 EXPECT="$SRC/EXPECT"
 TCC="$ROOT/tcc"
 TIMEOUT_SEC=30
+NODUMP_CC=${CC:-cc}
 
 if [ ! -x "$TCC" ] || [ ! -f "$ROOT/filc_rt.o" ] || [ ! -f "$ROOT/libtcc1-filc.a" ]; then
     echo "filc-test: need an in-tree build (./tcc and runtime files next to tests/)" >&2
@@ -51,6 +52,13 @@ if ! command -v python3 >/dev/null 2>&1; then
     echo "filc-test: python3 is required to distinguish signals from exit status" >&2
     exit 2
 fi
+if ! command -v "$NODUMP_CC" >/dev/null 2>&1; then
+    echo "filc-test: $NODUMP_CC is required to build the host core-dump guard" >&2
+    exit 2
+fi
+# Do not lower RLIMIT_CORE here: bash ulimit sets the hard limit too,
+# and libc_rl_ok raises the soft core limit. The host preload marks
+# aborting programs undumpable so a piped core_pattern handler is skipped.
 if [ ! -f "$EXPECT" ]; then
     echo "filc-test: missing $EXPECT" >&2
     exit 2
@@ -142,7 +150,7 @@ build_so() {
             ;;
     esac
     local src="$SRC/$base.c"
-    local obj="$WORKDIR/so/$base.o"
+    local obj="$WORKDIR/so/$(basename "$out" .so).$base.o"
     if [ ! -f "$src" ]; then
         echo "missing shared-object source $src" >&2
         return 1
@@ -241,8 +249,14 @@ run_mode() {
     pyargs+=("--")
     pyargs+=("${args[@]}")
     # python distinguishes a signal from an exit status such as 144.
+    # Host programs abort with a signal; LD_PRELOAD keeps that abort
+    # from waiting on a core-dump handler.
     rc=$(
         cd "$ROOT" || exit 2
+        if [ "$mode" = host ]; then
+            LD_PRELOAD="$NODUMP_SO${LD_PRELOAD:+:$LD_PRELOAD}"
+            export LD_PRELOAD
+        fi
         python3 - "${pyargs[@]}" <<'PY'
 import os, subprocess, sys
 timeout = int(sys.argv[1])
@@ -265,15 +279,24 @@ for item in rest:
     args.append(item)
 try:
     with open(out_path, "wb") as out, open(err_path, "wb") as err:
-        p = subprocess.run([binary] + args, stdout=out, stderr=err,
-                           stdin=subprocess.DEVNULL, timeout=timeout, env=env)
-    rc = p.returncode
+        p = subprocess.Popen([binary] + args, stdout=out, stderr=err,
+                             stdin=subprocess.DEVNULL, env=env)
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            print("timeout")
+            sys.exit(0)
     if rc < 0:
         print("signal:%d" % (-rc))
     else:
         print("exit:%d" % rc)
-except subprocess.TimeoutExpired:
-    print("timeout")
+except OSError:
+    print("error")
 PY
     )
 
@@ -327,17 +350,34 @@ run_program() {
     done
 }
 
+NODUMP_SO="$WORKDIR/nodump.so"
+if ! "$NODUMP_CC" -shared -fPIC "$ROOT/tests/filc-nodump.c" -o "$NODUMP_SO"; then
+    echo "filc-test: failed to build host core-dump guard" >&2
+    exit 2
+fi
+
+echo "filc-test: running ${#NAMES[@]} programs with $JOBS jobs"
+
 # Modes of one program run sequentially; programs run in parallel.
 running=0
+done_n=0
+total=${#NAMES[@]}
 for name in "${NAMES[@]}"; do
     run_program "$name" &
     running=$((running + 1))
     if [ "$running" -ge "$JOBS" ]; then
         wait -n || true
         running=$((running - 1))
+        done_n=$((done_n + 1))
+        if [ $((done_n % 100)) -eq 0 ] || [ "$done_n" -eq "$total" ]; then
+            echo "filc-test: $done_n/$total programs"
+        fi
     fi
 done
 wait
+if [ "$done_n" -ne "$total" ]; then
+    echo "filc-test: $total/$total programs"
+fi
 
 pass=0
 fail=0
