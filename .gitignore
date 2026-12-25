@@ -66,5 +66,6 @@ tests/asm-c-connect
 tests/asm-c-connect-sep
 tests/vla_test
 tests/hello
+tests/filc-out
 tests/tests2/fred.txt
 libtcc.dylib

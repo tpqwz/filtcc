@@ -460,6 +460,9 @@ config.mak:
 # run all tests
 test:
 	@$(MAKE) -C tests
+# run the -filc programs in tests/filc
+test-filc:
+	@tests/filc-test.sh
 # run test(s) from tests2 subdir (see make help)
 tests2.%:
 	@$(MAKE) -C tests/tests2 $@
@@ -492,7 +495,7 @@ distclean: clean
 	@rm -vf config.h config.mak config.texi
 	@rm -vf $(TCCDOCS)
 
-.PHONY: all clean test tar tags ETAGS doc distclean install uninstall FORCE
+.PHONY: all clean test test-filc tar tags ETAGS doc distclean install uninstall FORCE
 
 help:
 	@echo "make"
@@ -507,6 +510,8 @@ help:
 	@echo "   build all cross compilers"
 	@echo "make test"
 	@echo "   run all tests"
+	@echo "make test-filc"
+	@echo "   run the -filc programs in tests/filc"
 	@echo "make tests2.all / make tests2.37 / make tests2.37+"
 	@echo "   run all/single test(s) from tests2, optionally update .expect"
 	@echo "make testspp.all / make testspp.17"

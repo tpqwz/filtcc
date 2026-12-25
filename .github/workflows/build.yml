@@ -13,7 +13,7 @@ on:
 jobs:
   test-x86_64-linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@v4
     - name: make & test tcc (x86_64-linux)
@@ -36,3 +36,5 @@ jobs:
         ./tcc -B. -filc filc_ci_smoke.c -o filc_ci_smoke
         ./filc_ci_smoke
         rm -f filc_ci_smoke filc_ci_smoke.c
+    - name: make test-filc
+      run: make test-filc
