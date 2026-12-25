@@ -2691,73 +2691,6 @@ static void filc_atof_mul64(unsigned long long a, unsigned long long b,
     *lo = c;
 }
 
-static void filc_atof_wmul10(struct filc_atof_w *w)
-{
-    unsigned long long c0, n0, c1, n1, c2, n2;
-    unsigned long long s1, s2, k1, k2, extra;
-    int sh;
-
-    filc_atof_mul64(w->z0, 10, &c0, &n0);
-    filc_atof_mul64(w->z1, 10, &c1, &n1);
-    filc_atof_mul64(w->z2, 10, &c2, &n2);
-    s1 = n1 + c0;
-    k1 = s1 < n1;
-    s2 = n2 + c1;
-    k2 = s2 < n2;
-    s2 += k1;
-    k2 += s2 < k1;
-    n1 = s1;
-    n2 = s2;
-    extra = c2 + k2;
-    sh = 0;
-    while (extra) {
-        if (n0 & 1)
-            w->sticky = 1;
-        n0 = (n0 >> 1) | (n1 << 63);
-        n1 = (n1 >> 1) | (n2 << 63);
-        n2 = (n2 >> 1) | (extra << 63);
-        extra >>= 1;
-        sh++;
-    }
-    w->z0 = n0;
-    w->z1 = n1;
-    w->z2 = n2;
-    w->bexp += sh;
-    filc_atof_wnorm(w);
-}
-
-static void filc_atof_wdiv10(struct filc_atof_w *w)
-{
-    unsigned part[6];
-    unsigned long long r, cur;
-    int i;
-
-    /* *8/10. A normalized leading residue stays in 4..7, so each
-       32-bit quotient fits. The net factor is /10. */
-    r = w->z2 >> 61;
-    w->z2 = (w->z2 << 3) | (w->z1 >> 61);
-    w->z1 = (w->z1 << 3) | (w->z0 >> 61);
-    w->z0 <<= 3;
-    w->bexp -= 3;
-    part[5] = (unsigned)(w->z2 >> 32);
-    part[4] = (unsigned)w->z2;
-    part[3] = (unsigned)(w->z1 >> 32);
-    part[2] = (unsigned)w->z1;
-    part[1] = (unsigned)(w->z0 >> 32);
-    part[0] = (unsigned)w->z0;
-    for (i = 5; i >= 0; i--) {
-        cur = (r << 32) | part[i];
-        part[i] = (unsigned)(cur / 10);
-        r = cur % 10;
-    }
-    w->z2 = ((unsigned long long)part[5] << 32) | part[4];
-    w->z1 = ((unsigned long long)part[3] << 32) | part[2];
-    w->z0 = ((unsigned long long)part[1] << 32) | part[0];
-    if (r)
-        w->sticky = 1;
-    filc_atof_wnorm(w);
-}
-
 static void filc_atof_wround(struct filc_atof_w *w, int neg,
     unsigned long long *mant, unsigned *exp, int *inexact)
 {
@@ -2888,18 +2821,98 @@ static int filc_atof_wdig(struct filc_atof_w *w, int d)
     return 1;
 }
 
+/* Multiply by 10^k, k in 1..9. Same sticky rule as repeated *10: bits
+ * shifted out of the 192-bit window set sticky. One step replaces k
+ * calls, which matters because -filc checks every limb update. */
+static void filc_atof_wmulk(struct filc_atof_w *w, unsigned long long m)
+{
+    unsigned long long c0, n0, c1, n1, c2, n2;
+    unsigned long long s1, s2, k1, k2, extra;
+    int sh;
+
+    filc_atof_mul64(w->z0, m, &c0, &n0);
+    filc_atof_mul64(w->z1, m, &c1, &n1);
+    filc_atof_mul64(w->z2, m, &c2, &n2);
+    s1 = n1 + c0;
+    k1 = s1 < n1;
+    s2 = n2 + c1;
+    k2 = s2 < n2;
+    s2 += k1;
+    k2 += s2 < k1;
+    n1 = s1;
+    n2 = s2;
+    extra = c2 + k2;
+    sh = 0;
+    while (extra) {
+        if (n0 & 1)
+            w->sticky = 1;
+        n0 = (n0 >> 1) | (n1 << 63);
+        n1 = (n1 >> 1) | (n2 << 63);
+        n2 = (n2 >> 1) | (extra << 63);
+        extra >>= 1;
+        sh++;
+    }
+    w->z0 = n0;
+    w->z1 = n1;
+    w->z2 = n2;
+    w->bexp += sh;
+    filc_atof_wnorm(w);
+}
+
+/* Divide by m, 1 < m <= 10^9. m fits in 32 bits, so each 32-bit
+ * limb step keeps the remainder below m and the dividend inside 64 bits. */
+static void filc_atof_wdivk(struct filc_atof_w *w, unsigned m)
+{
+    unsigned part[6];
+    unsigned long long r, cur;
+    int i;
+
+    r = 0;
+    part[5] = (unsigned)(w->z2 >> 32);
+    part[4] = (unsigned)w->z2;
+    part[3] = (unsigned)(w->z1 >> 32);
+    part[2] = (unsigned)w->z1;
+    part[1] = (unsigned)(w->z0 >> 32);
+    part[0] = (unsigned)w->z0;
+    for (i = 5; i >= 0; i--) {
+        cur = (r << 32) | part[i];
+        part[i] = (unsigned)(cur / m);
+        r = cur % m;
+    }
+    w->z2 = ((unsigned long long)part[5] << 32) | part[4];
+    w->z1 = ((unsigned long long)part[3] << 32) | part[2];
+    w->z0 = ((unsigned long long)part[1] << 32) | part[0];
+    if (r)
+        w->sticky = 1;
+    filc_atof_wnorm(w);
+}
+
 static void filc_atof_wscale(struct filc_atof_w *w, int exp10, int neg,
     unsigned long long *mant, unsigned *exp, int *inexact)
 {
-    int i, n;
+    int n;
+    unsigned long long chunk;
 
     filc_atof_wnorm(w);
     n = exp10 < 0 ? -exp10 : exp10;
-    for (i = 0; i < n; i++) {
+    /* Scale by 10^9 at a time. A long double exponent near 4932 used
+     * to take thousands of *10 or /10 steps, and libc_strtold_ok nostd
+     * then ran past the test runner timeout on a slower CPU. */
+    while (n >= 9) {
         if (exp10 > 0)
-            filc_atof_wmul10(w);
+            filc_atof_wmulk(w, 1000000000ULL);
         else
-            filc_atof_wdiv10(w);
+            filc_atof_wdivk(w, 1000000000U);
+        n -= 9;
+    }
+    chunk = 1;
+    while (n--)
+        chunk *= 10;
+    if (chunk > 1) {
+        if (exp10 > 0)
+            filc_atof_wmulk(w, chunk);
+        else
+            filc_atof_wdivk(w, (unsigned)chunk);
     }
     filc_atof_wround(w, neg, mant, exp, inexact);
 }
