@@ -1235,6 +1235,22 @@ ST_FUNC void filc_struct_arg_copy(int on)
     filc_covering_arg_copy = on && tcc_state->filc;
 }
 
+ST_FUNC int filc_last_arg_temp(void)
+{
+    if (!tcc_state->filc || filc_n_arg_temps <= 0)
+        return 0;
+    return filc_arg_temps[filc_n_arg_temps - 1];
+}
+
+ST_FUNC void filc_bind_arg_temp(int slot)
+{
+    if (!tcc_state->filc || !slot)
+        return;
+    vtop->filc_kind = FILC_KIND_SLOT;
+    vtop->filc_slot = slot;
+    vtop->filc_chk = 0;
+}
+
 static int filc_on(void)
 {
     return tcc_state->filc && !nocode_wanted;

@@ -1322,6 +1322,14 @@ void gfunc_call(int nb_args)
      * prepared argument in a frame slot until every gv() has returned. */
     int filc_park;
     int filc_ireg_slot[6], filc_sreg_slot[8];
+    /* Stack arguments used to be gv()'d after a push left rsp 8-byte
+     * aligned. A -filc check is a call, and pthread_sigmask faults on
+     * movaps unless rsp is 16-byte aligned. Park each stack argument
+     * while rsp is still aligned, then push the parked bits. */
+    int filc_nstk = 0;
+    char *filc_stk_kind = NULL, *filc_stk_pad = NULL;
+    int *filc_stk_slot = NULL, *filc_stk_size = NULL, *filc_stk_cap = NULL;
+    CType *filc_stk_type = NULL;
     char *onstack = tcc_malloc((nb_args + 1) * sizeof (char));
     filc_park = tcc_state->filc;
     if (filc_park) {
@@ -1329,6 +1337,14 @@ void gfunc_call(int nb_args)
             filc_ireg_slot[k] = 0;
         for (k = 0; k < 8; k++)
             filc_sreg_slot[k] = 0;
+        if (nb_args > 0) {
+            filc_stk_kind = tcc_mallocz(nb_args);
+            filc_stk_pad = tcc_mallocz(nb_args);
+            filc_stk_slot = tcc_mallocz(nb_args * sizeof(int));
+            filc_stk_size = tcc_mallocz(nb_args * sizeof(int));
+            filc_stk_cap = tcc_mallocz(nb_args * sizeof(int));
+            filc_stk_type = tcc_mallocz(nb_args * sizeof(CType));
+        }
     }
 
 #ifdef CONFIG_TCC_BCHECK
@@ -1386,7 +1402,10 @@ void gfunc_call(int nb_args)
 	       (stack grows down), so the adjustment needs to happen _after_
 	       an argument that requires it.  */
             if (stack_adjust) {
-	        o(0x50); /* push %rax; aka sub $8,%rsp */
+                if (filc_park)
+                    filc_stk_pad[filc_nstk] = 1;
+                else
+	            o(0x50); /* push %rax; aka sub $8,%rsp */
                 args_size += 8;
 	        stack_adjust = 0;
             }
@@ -1396,6 +1415,58 @@ void gfunc_call(int nb_args)
 
 	vrotb(i+1);
 
+        if (filc_park) {
+            /* Materialize while rsp is still 16-byte aligned. The pushes
+             * happen after every gv(), including the register arguments. */
+            filc_stk_size[filc_nstk] = size;
+            switch (vtop->type.t & VT_BTYPE) {
+            case VT_STRUCT: {
+                int asize = (size + 15) & -16;
+                loc = (loc - asize) & -16;
+                filc_stk_kind[filc_nstk] = 4;
+                filc_stk_slot[filc_nstk] = loc;
+                filc_stk_type[filc_nstk] = vtop->type;
+                r = get_reg(RC_INT);
+                gen_modrm64(0x8d, r, VT_LOCAL, NULL, loc);
+                vset(&vtop->type, r | VT_LVAL, 0);
+                vswap();
+                filc_struct_arg_copy(1);
+                vstore();
+                filc_struct_arg_copy(0);
+                /* The frame copy covered this temporary. The later push
+                 * reads the struct back, so that load needs the same lower. */
+                filc_stk_cap[filc_nstk] = filc_last_arg_temp();
+                break;
+            }
+            case VT_LDOUBLE:
+                gv(RC_ST0);
+                loc = (loc - 16) & -16;
+                filc_stk_kind[filc_nstk] = 3;
+                filc_stk_slot[filc_nstk] = loc;
+                /* fstpt slot(%rbp); pops ST0 */
+                gen_modrm_impl(0xdb, 0, 7, VT_LOCAL, NULL, loc);
+                vtop->r = VT_CONST;
+                break;
+            case VT_FLOAT:
+            case VT_DOUBLE:
+                assert(mode == x86_64_mode_sse);
+                gv(RC_FRET);
+                loc = (loc - 8) & -8;
+                filc_stk_kind[filc_nstk] = 2;
+                filc_stk_slot[filc_nstk] = loc;
+                gen_modrm32(0xd60f66, REG_FRET, VT_LOCAL, NULL, loc);
+                break;
+            default:
+                assert(mode == x86_64_mode_integer);
+                r = gv(RC_INT);
+                loc = (loc - 8) & -8;
+                filc_stk_kind[filc_nstk] = 1;
+                filc_stk_slot[filc_nstk] = loc;
+                gen_modrm64(0x89, r, VT_LOCAL, NULL, loc);
+                break;
+            }
+            filc_nstk++;
+        } else {
 	switch (vtop->type.t & VT_BTYPE) {
 	    case VT_STRUCT:
 		/* allocate the necessary size on stack */
@@ -1450,6 +1521,7 @@ void gfunc_call(int nb_args)
 		orex(0,r,0,0x50 + REG_VALUE(r)); /* push r */
 		break;
 	}
+        }
 	args_size += size;
 
 	vpop();
@@ -1535,6 +1607,63 @@ void gfunc_call(int nb_args)
     assert(sse_reg == 0);
 
     if (filc_park) {
+        /* Push parked stack arguments. A struct copy may call, so the
+         * argument registers are reloaded only after these pushes. */
+        for (i = 0; i < filc_nstk; i++) {
+            if (filc_stk_pad[i])
+                o(0x50); /* push %rax; aka sub $8,%rsp */
+            switch (filc_stk_kind[i]) {
+            case 4:
+                vset(&filc_stk_type[i], VT_LOCAL | VT_LVAL, filc_stk_slot[i]);
+                filc_bind_arg_temp(filc_stk_cap[i]);
+                o(0x48);
+                oad(0xec81, filc_stk_size[i]); /* sub $xxx, %rsp */
+                r = get_reg(RC_INT);
+                orex(1, r, 0, 0x89); /* mov %rsp, r */
+                o(0xe0 + REG_VALUE(r));
+                vset(&filc_stk_type[i], r | VT_LVAL, 0);
+                vswap();
+                o(0x10ec8348); /* sub $16,%rsp */
+                o(0xf0e48348); /* and $-16,%rsp */
+                orex(0,r,0,0x50 + REG_VALUE(r)); /* push r (last %rsp) */
+                o(0x08ec8348); /* sub $8,%rsp */
+                filc_struct_arg_copy(1);
+                vstore();
+                filc_struct_arg_copy(0);
+                o(0x08c48348); /* add $8,%rsp */
+                o(0x5c);       /* pop %rsp */
+                vpop();
+                break;
+            case 3:
+                /* fldt slot(%rbp) */
+                gen_modrm_impl(0xdb, 0, 5, VT_LOCAL, NULL, filc_stk_slot[i]);
+                oad(0xec8148, filc_stk_size[i]); /* sub $xxx, %rsp */
+                o(0x7cdb); /* fstpt 0(%rsp) */
+                g(0x24);
+                g(0x00);
+                break;
+            case 2:
+                gen_modrm32(0x7e0ff3, REG_FRET, VT_LOCAL, NULL, filc_stk_slot[i]);
+                o(0x50); /* push %rax */
+                o(0xd60f66); /* movq %xmm0, (%rsp) */
+                o(0x04);
+                o(0x24);
+                break;
+            default:
+                gen_modrm64(0x8b, TREG_RAX, VT_LOCAL, NULL, filc_stk_slot[i]);
+                o(0x50); /* push %rax */
+                break;
+            }
+        }
+        if (filc_stk_kind) {
+            tcc_free(filc_stk_kind);
+            tcc_free(filc_stk_pad);
+            tcc_free(filc_stk_slot);
+            tcc_free(filc_stk_size);
+            tcc_free(filc_stk_cap);
+            tcc_free(filc_stk_type);
+        }
+
         /* Plain moves: no further calls, so the arg registers stay put. */
         for (i = 0; i < nb_reg_args; i++)
             gen_modrm64(0x8b, arg_regs[i], VT_LOCAL, NULL, filc_ireg_slot[i]);

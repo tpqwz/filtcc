@@ -124,6 +124,9 @@ bsearch_oob nostd abort
 btowc_ok host ok
 btowc_ok nostd skip:promised-ok-but-exited-1
 
+callstk host ok
+callstk nostd ok
+
 canon_ok host ok
 canon_ok nostd ok
 

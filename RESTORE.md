@@ -13,6 +13,21 @@ jj log -r 'filc-restore-3 | filc-restore-2 | filc-restore'
 `mob` stays on the upstream commit. In Git each bookmark is a branch of
 the same name.
 
+## Self-host check
+
+On 2026-12-25 this tree, starting from main
+`a5c1de759561031454b5264e845750282dfb7a15`, completed the three-stage
+self-host. Host `./tcc -filc` built `/tmp/filtcc-self/now/tcc`. That
+binary compiled the compiler sources with `-filc` and linked
+`/tmp/filtcc-self/s4/tcc`. `s4/tcc` compiled the same sources again with
+`-filc` and linked `/tmp/filtcc-self/s5/tcc`, and it compiled
+`lib/filc_rt.c` without `-filc`. `s5/tcc` compiled a program with
+`-filc` that exited 42.
+
+`make test` passed. `make test-filc` ran 1260 programs: 2278 passed, 0
+failed, and 242 skipped. The existing restore bookmarks were not moved.
+`-filc` is not full Fil-C. System libc was not rebuilt.
+
 ## Latest restore point
 
 `filc-restore-3` is change `wrsxwzzo`, the child of `filc-restore-2`.
