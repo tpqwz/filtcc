@@ -33,6 +33,89 @@ static void filc_copy_aux(void *dl, void *d, void *sl, void *s, size_t n)
     }
 }
 
+/* Find the live object that contains an interior address. Freestanding
+ * memcpy is compiled with -filc, and a source call to filc_call_get
+ * pushes a fresh frame, so that body cannot read the caller's lowers. */
+static filc_object *filc_object_at(void *p)
+{
+    unsigned b;
+    filc_object *o;
+    uintptr_t a = (uintptr_t)p;
+
+    if (!p)
+        return NULL;
+    for (b = 0; b < FILC_BUCKETS; b++) {
+        for (o = buckets[b]; o; o = o->next) {
+            uintptr_t lo;
+            if (o->flags & FILC_FREE)
+                continue;
+            lo = (uintptr_t)o->payload;
+            if (o->payload && a >= lo && a - lo < o->size)
+                return o;
+        }
+    }
+    return NULL;
+}
+
+/* Copy pointer capabilities for the aligned slots inside [d, d+n).
+ * Snapshot first: an overlapping move can otherwise reuse a slot
+ * after its source capability has already been replaced. */
+void filc_xfer_caps(void *d, void *s, size_t n)
+{
+    filc_object *od, *os;
+    uintptr_t ds, ss, a, end;
+    size_t i, count;
+    void **saved;
+
+    if (!n || d == s)
+        return;
+    filc_lock();
+    od = filc_object_at(d);
+    os = filc_object_at(s);
+    if (!od || !os) {
+        filc_unlock();
+        return;
+    }
+    ds = (uintptr_t)d;
+    ss = (uintptr_t)s;
+    end = ds + n;
+    a = (ds + sizeof(void *) - 1) & ~(uintptr_t)(sizeof(void *) - 1);
+    count = (a + sizeof(void *) <= end) ? (size_t)((end - a) / sizeof(void *)) : 0;
+    saved = NULL;
+    if (count) {
+        saved = malloc(count * sizeof(void *));
+        if (!saved) {
+            filc_unlock();
+            filc_panic("out of memory");
+        }
+        for (i = 0; i < count; i++) {
+            uintptr_t src = ss + ((a + i * sizeof(void *)) - ds);
+            saved[i] = NULL;
+            if (os->aux && !(src & (sizeof(void *) - 1))
+                && src >= (uintptr_t)os->payload) {
+                size_t si = (size_t)((src - (uintptr_t)os->payload) / sizeof(void *));
+                if (si < filc_naux(os))
+                    saved[i] = (void *)os->aux[si];
+            }
+        }
+        for (i = 0; i < count; i++) {
+            uintptr_t dst = a + i * sizeof(void *);
+            size_t di;
+            if (dst < (uintptr_t)od->payload)
+                continue;
+            di = (size_t)((dst - (uintptr_t)od->payload) / sizeof(void *));
+            if (di >= filc_naux(od))
+                continue;
+            if (saved[i] || od->aux) {
+                filc_ensure_aux(od);
+                od->aux[di] = (uintptr_t)saved[i];
+            }
+        }
+    }
+    filc_unlock();
+    free(saved);
+}
+
 void *filc_memcpy(void *dl, void *d, void *sl, void *s, size_t n)
 {
     filc_check(dl, d, n, 1);

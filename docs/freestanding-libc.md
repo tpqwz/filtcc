@@ -46,7 +46,30 @@ in `tests/filc/libc_qs_ok.c`. It also has `getopt`, `getopt_long`,
 `inet_ntoa`, and `inet_addr` in `tests/filc/libc_ia_ok.c`. It also
 has `daemon` in `tests/filc/libc_dm_ok.c`. It also has `getauxval`
 in `tests/filc/libc_ax_ok.c`. It also has `waitid` in
-`tests/filc/libc_wi_ok.c`. Names outside those tests are still
+`tests/filc/libc_wi_ok.c`. It also has `open64`, `stat64`,
+`fstat64`, `lstat64`, `ftruncate64`, `fcntl64`, `pread64`,
+`pwrite64`, `mmap64`, `fopen64`, `readdir64`, `fchmod`, `utimes`,
+`ioctl`, `getpwuid`, and `__assert_fail` in
+`tests/filc/libc_lfs_ok.c`. `open64`, `stat64`, `fstat64`,
+`lstat64`, `ftruncate64`, `fcntl64`, `pread64`, `pwrite64`,
+`mmap64`, `fopen64`, and `readdir64` are the large-file spellings
+of the matching calls already present. On this ABI those pairs
+share a layout and a syscall. `fchmod` is syscall 91. `utimes`
+checks the path and, when the timeval array is set, 32 bytes, then
+syscall 132. `ioctl` checks the request's encoded size when that
+size is not zero. `getpwuid` reads `/etc/passwd` and returns one
+static record. `__assert_fail` writes the assertion to fd 2 and
+exits 134. `memcpy`, `memmove`, `mempcpy`, and `bcopy` also copy
+the pointer capabilities in the copied range.
+`tests/filc/mcp_cap.c` prints `ok`. A local initializer `= {0}`
+is zeroed with the checked destination capability, and
+`tests/filc/zero_init.c` prints `ok`. A `case` label that sits after
+declarations in the same block re-covers those locals, and
+`tests/filc/case_decl.c` prints `ok`. Freestanding `printf` and
+`sprintf` accept `%.*s` and a positional `%N$` for `%s` and `%d`.
+A precision past the string object aborts. `mbrtowc` and `mbrlen`
+read the caller's byte count, and a null `mbrlen` source panics
+`null capability`. Names outside those tests are still
 missing. The destination remains programs, kernels, and
 desktops compiled with `-filc`.
 Ordinary `-filc` links the host copies. `lib/filc_rt.c` is compiled
@@ -327,11 +350,17 @@ own `dl*` calls are `filc_host_dl*` and return 0 on this link.
 Hosted `-filc` links `filc_dlglue.o` instead, and that calls host
 libdl.
 `filc_libpthread.a` supplies `pthread_create`, `pthread_join`,
-`pthread_self`, `pthread_mutex_init`, `pthread_mutex_lock`, and
-`pthread_mutex_unlock` together, as one archive member compiled
-with `-filc`. The clone and the futex live in `filc_thr.c`, which
-is compiled without `-filc` and is the second member. `attr` is not read. A mutex is 16
-writable bytes and is not recursive. A null thread pointer panics
+`pthread_self`, `pthread_mutex_init`, `pthread_mutex_lock`,
+`pthread_mutex_unlock`, `pthread_mutex_trylock`, and
+`pthread_mutex_destroy` together, as one archive member compiled
+with `-filc`. `pthread_mutex_trylock` returns 16 when the mutex is
+already held. `tests/filc/pt_mu_try.c` prints `ok`. The clone and the futex live in `filc_thr.c`, which
+is compiled without `-filc` and is the second member. A mutex
+attribute is read at init. Kind 1 is recursive: the owner may lock
+again, and unlock releases the mutex only when the count returns
+to zero. A mutex is 16 writable bytes. Those 16 bytes are checked
+through the mutex pointer, so the mutex can sit inside a larger
+object. A null thread pointer panics
 `null capability`. A start routine that is not a function panics
 `not a function`. An unknown id or a second join panics
 `bad capability`. A 4-byte mutex aborts with size=16. A 4-byte

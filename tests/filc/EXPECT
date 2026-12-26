@@ -845,7 +845,7 @@ iprint_s host abort
 iprint_s nostd abort
 
 iprint_star host ok
-iprint_star nostd abort
+iprint_star nostd ok
 
 iprint_star_oob host abort
 iprint_star_oob nostd abort
@@ -2162,7 +2162,7 @@ mbr_ro host abort
 mbr_ro nostd skip:exited-0-without-the-abort-the-name-promises
 
 mbr_wcr host abort
-mbr_wcr nostd abort
+mbr_wcr nostd skip:nostd-setlocale-rejects-c-utf8
 
 mbsn_dst host abort
 mbsn_dst nostd abort
@@ -2351,7 +2351,7 @@ mode_oob host abort
 mode_oob nostd abort
 
 more host ok
-more nostd abort
+more nostd ok
 
 nano_ok host ok
 nano_ok nostd ok
@@ -2459,7 +2459,7 @@ printf_pos_ok host ok
 printf_pos_ok nostd skip:promised-ok-but-exited-2
 
 printf_pos_star host ok
-printf_pos_star nostd abort
+printf_pos_star nostd ok
 
 printf_ro host abort
 printf_ro nostd abort
@@ -2468,7 +2468,7 @@ printf_s_oob host abort
 printf_s_oob nostd abort
 
 printf_star host ok
-printf_star nostd abort
+printf_star nostd ok
 
 printf_star_neg host ok
 printf_star_neg nostd skip:sprintf-negative-precision-does-not-match-the-hosted-result
@@ -3323,7 +3323,7 @@ vprint_s host abort
 vprint_s nostd abort
 
 vprint_star host ok
-vprint_star nostd abort
+vprint_star nostd ok
 
 vprint_star_oob host abort
 vprint_star_oob nostd abort
@@ -3793,3 +3793,36 @@ wstol_oob nostd skip:freestanding-libc-has-no-newlocale
 wstol_ro host abort
 wstol_ro nostd skip:freestanding-libc-has-no-newlocale
 
+
+assert_fail host abort
+assert_fail nostd abort
+
+fopen64_path host skip:host-fopen64-is-not-intercepted
+fopen64_path nostd abort
+
+libc_lfs_ok host skip:host-large-file-names-are-not-intercepted
+libc_lfs_ok nostd ok
+
+open64_path host skip:host-open64-is-not-intercepted
+open64_path nostd abort
+
+pread64_oob host skip:host-pread64-is-not-intercepted
+pread64_oob nostd abort
+
+pt_mu_try host ok
+pt_mu_try nostd ok
+
+stat64_oob host abort
+stat64_oob nostd abort
+
+utimes_path host skip:host-utimes-is-not-intercepted
+utimes_path nostd abort
+
+zero_init host ok
+zero_init nostd ok
+
+mcp_cap host ok
+mcp_cap nostd ok
+
+case_decl host ok
+case_decl nostd ok

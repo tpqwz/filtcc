@@ -333,28 +333,86 @@ unsigned long filc_thr_self(void)
     return (unsigned long)id;
 }
 
-int filc_thr_mu_init(void *m)
+/* 16-byte mutex: lock word, owner tid, recursion count, kind.
+ * Kind 1 is recursive. A zeroed static mutex is kind 0. */
+struct filc_mu {
+    volatile int lock;
+    int owner;
+    int count;
+    int kind;
+};
+
+int filc_thr_mu_init(void *m, int kind)
 {
-    *(volatile int *)m = 0;
+    struct filc_mu *u = m;
+
+    u->lock = 0;
+    u->owner = 0;
+    u->count = 0;
+    u->kind = kind;
     return 0;
 }
 
 int filc_thr_mu_lock(void *m)
 {
-    volatile int *w = m;
+    struct filc_mu *u = m;
+    int self = (int)filc_thr_self();
+
     for (;;) {
-        if (filc_thr_cas(w, 0, 1))
+        if (filc_thr_cas(&u->lock, 0, 1)) {
+            u->owner = self;
+            u->count = 1;
             return 0;
-        filc_syscall(202, (long)w, 0, 1, 0, 0, 0);
+        }
+        if (u->kind == 1 && u->owner == self) {
+            u->count++;
+            return 0;
+        }
+        filc_syscall(202, (long)&u->lock, 0, 1, 0, 0, 0);
     }
 }
 
 int filc_thr_mu_unlock(void *m)
 {
-    volatile int *w = m;
+    struct filc_mu *u = m;
+
+    if (u->kind == 1 && u->count > 1) {
+        u->count--;
+        return 0;
+    }
+    u->owner = 0;
+    u->count = 0;
     __asm__ __volatile__("" : : : "memory");
-    *w = 0;
-    filc_syscall(202, (long)w, 1, 1, 0, 0, 0);
+    u->lock = 0;
+    filc_syscall(202, (long)&u->lock, 1, 1, 0, 0, 0);
+    return 0;
+}
+
+int filc_thr_mu_trylock(void *m)
+{
+    struct filc_mu *u = m;
+    int self = (int)filc_thr_self();
+
+    if (filc_thr_cas(&u->lock, 0, 1)) {
+        u->owner = self;
+        u->count = 1;
+        return 0;
+    }
+    if (u->kind == 1 && u->owner == self) {
+        u->count++;
+        return 0;
+    }
+    return 16;
+}
+
+int filc_thr_mu_destroy(void *m)
+{
+    struct filc_mu *u = m;
+
+    u->lock = 0;
+    u->owner = 0;
+    u->count = 0;
+    u->kind = 0;
     return 0;
 }
 
