@@ -145,6 +145,9 @@ $(X)%.o : %.S $(TCC)
 $(TOP)/%.o : %.c $(TCC)
 	$S$(XCC) -c $< -o $@ $(XFLAGS)
 
+$(TOP)/filc_rt.o : filc_rt.c filc_scan.inc $(TCC)
+	$S$(XCC) -c filc_rt.c -o $@ $(XFLAGS)
+
 $(TOP)/bcheck.o : XFLAGS += $(BFLAGS)
 $(TOP)/bcheck_run.o : bcheck.c $(TCC)
 	$S$(XCC) -c bcheck.c -o $@ $(XFLAGS)  $(BFLAGS) -DBCHECK_RUN

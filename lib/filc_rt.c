@@ -275,16 +275,16 @@
  * A length of 0 does not touch the buffer. sscanf requires a
  * terminator in the source and the format. Each storing conversion
  * checks a writable destination of that conversion's size. %s and
- * scansets need an explicit width. %ls with a width stores that many
+ * scansets with no width store into the remaining destination and
+ * panic if the field does not fit. %ls with a width stores that many
  * wchar_t plus a terminator. %lc stores one wchar_t. A positional
  * %N$ conversion checks that destination. %N$* stores nothing.
  * %p stores one pointer. A scanset with a width stores that many
- * bytes plus a NUL. %ms and %m[...] copy the glibc buffer into a
+ * bytes plus a NUL. %ms and %m[...] copy the allocated buffer into a
  * filc string, including the NUL. %mc copies that many raw bytes
- * and adds no NUL. %n is stored and is not an assignment, so it
- * does not hide a later %m. A scanset with no width, a %s with no
- * width, a wide %m, and a suppressed or non-s/c/[ %m panic
- * instead of calling libc.
+ * and adds no NUL. %mls, %ml[, and %mlc do the same with wchar_t.
+ * %n is stored and is not an assignment, so it does not hide a
+ * later %m. A suppressed or non-s/c/[ %m still panics.
  * fscanf and
  * scanf check the format and each destination the same way. vsscanf,
  * vfscanf, and vscanf do too: va_start remembers which frame owns the
@@ -6940,6 +6940,11 @@ static __thread const char *filc_fmt_s;
 /* Wide formats are narrowed to ASCII specifiers for the same walker.
  * The buffer is thread-local and freed when the walk finishes. */
 static __thread char *filc_fmt_narrow;
+static __thread const wchar_t *filc_scan_wfmt;
+static __thread void *filc_scan_wfmt_cap;
+static __thread void *filc_scan_va_save;
+static __thread int filc_scan_va_idx0;
+static __thread int filc_scan_va_depth0;
 static __thread char filc_fmt_isptr[FILC_FMT_MAX];
 static __thread char filc_fmt_isint[FILC_FMT_MAX];
 static __thread int filc_fmt_intv[FILC_FMT_MAX];
@@ -6948,11 +6953,13 @@ static __thread void *filc_fmt_arg[FILC_FMT_MAX];
 
 static void filc_fmt_drop(void)
 {
-    if (!filc_fmt_narrow)
-        return;
-    free(filc_fmt_narrow);
-    filc_fmt_narrow = NULL;
+    if (filc_fmt_narrow) {
+        free(filc_fmt_narrow);
+        filc_fmt_narrow = NULL;
+    }
     filc_fmt_s = NULL;
+    filc_scan_wfmt = NULL;
+    filc_scan_wfmt_cap = NULL;
 }
 
 void filc_fmt_begin(void *lower, const char *fmt)
@@ -6961,6 +6968,8 @@ void filc_fmt_begin(void *lower, const char *fmt)
     filc_strlen(lower, fmt);
     filc_fmt_n = 0;
     filc_fmt_s = fmt;
+    filc_scan_wfmt = NULL;
+    filc_scan_wfmt_cap = NULL;
 }
 
 /* A wchar above ASCII is a literal, not a conversion. The original
@@ -6970,6 +6979,8 @@ void filc_wfmt_begin(void *lower, const wchar_t *fmt)
     size_t n, i;
     char *b;
     filc_fmt_drop();
+    filc_scan_wfmt = fmt;
+    filc_scan_wfmt_cap = lower;
     n = filc_wcslen(lower, fmt);
     filc_need_room(n, 1);
     b = (char *)malloc(n + 1);
@@ -7900,9 +7911,8 @@ static int filc_scan_len(const char **ps)
 }
 
 /* The set runs until the matching ]. A leading ] is a member.
- * An unbounded scanset still panics: libc would write until
- * the input stops matching. A width stores that many bytes
- * plus a NUL, the same rule as %s. %p stores one pointer. */
+ * A width stores that many bytes plus a NUL, the same rule as %s.
+ * No width stores into the remaining destination. %p stores one pointer. */
 static int filc_scan_take_m(const char **ps)
 {
     if (**ps != 'm')
@@ -7927,7 +7937,8 @@ static void filc_scan_set(const char **ps)
 }
 
 /* Width is the maximum field. %s stores width bytes plus a NUL.
- * A missing %s width still panics: libc would write until whitespace. */
+ * A missing width checks one writable unit; the scan itself stops
+ * at the end of the destination and panics if the field continues. */
 static size_t filc_scan_store_size(char spec, int len, long width)
 {
     switch (spec) {
@@ -7940,16 +7951,16 @@ static size_t filc_scan_store_size(char spec, int len, long width)
     case 'n':
         return filc_scan_int_size(len);
     case 'c':
-        if (len == 3)
+    case 'C':
+        if (spec == 'C' || len == 3)
             return sizeof(wchar_t);
         return (width > 0) ? (size_t)width : 1;
     case 's':
+    case 'S':
     case '[':
-        if (width < 0)
-            filc_panic("unchecked sscanf");
-        if (len == 3)
-            return filc_wbytes((size_t)width + 1);
-        return (size_t)width + 1;
+        if (spec == 'S' || len == 3)
+            return filc_wbytes((size_t)(width > 0 ? width : 0) + 1);
+        return (size_t)(width > 0 ? width : 0) + 1;
     case 'p':
         return sizeof(void *);
     case 'a':
@@ -8080,16 +8091,18 @@ static void filc_scan_walk_pos(int mode, va_list *ap, int cap_i, void *save)
         if (spec == '[')
             filc_scan_set(&s);
         if (alloc) {
-            if (suppress || len == 3
-                || (spec != 's' && spec != 'c' && spec != '['))
+            if (suppress
+                || (spec != 's' && spec != 'c' && spec != '['
+                    && spec != 'S' && spec != 'C'))
                 filc_panic("unchecked sscanf");
             sz = sizeof(void *);
-            exact = (spec == 'c') ? (width > 0 ? (int)width : 1) : 0;
+            exact = (spec == 'c' || spec == 'C')
+                ? (width > 0 ? (int)width : 1) : 0;
+        } else if (suppress) {
+            continue;
         } else {
             sz = filc_scan_store_size(spec, len, width);
         }
-        if (suppress)
-            continue;
         if (!data_set)
             filc_panic("unchecked sscanf");
         filc_scan_pos_one(mode, ap, cap_i, save, data, sz, alloc, exact,
@@ -8139,12 +8152,10 @@ static void filc_scan_walk(int mode, va_list *ap, int cap_i, void *save)
     filc_scan_store_i = 0;
     if (filc_fmt_has_pos(s)) {
         filc_scan_walk_pos(mode, ap, cap_i, save);
-        filc_fmt_drop();
         return;
     }
     if (!s) {
         /* A wide format allocated a narrow copy. Narrow scans did not. */
-        filc_fmt_drop();
         return;
     }
     while (*s) {
@@ -8193,20 +8204,21 @@ static void filc_scan_walk(int mode, va_list *ap, int cap_i, void *save)
         if (spec == '[')
             filc_scan_set(&s);
         if (alloc) {
-            if (suppress || len == 3
-                || (spec != 's' && spec != 'c' && spec != '['))
+            if (suppress
+                || (spec != 's' && spec != 'c' && spec != '['
+                    && spec != 'S' && spec != 'C'))
                 filc_panic("unchecked sscanf");
             sz = sizeof(void *);
-            exact = (spec == 'c') ? (width > 0 ? (int)width : 1) : 0;
+            exact = (spec == 'c' || spec == 'C')
+                ? (width > 0 ? (int)width : 1) : 0;
+        } else if (suppress) {
+            continue;
         } else {
             sz = filc_scan_store_size(spec, len, width);
         }
-        if (suppress)
-            continue;
         filc_scan_check_one(&ai, mode, ap, &cap_i, save, sz, alloc, exact,
             spec != 'n');
     }
-    filc_fmt_drop();
 }
 
 void filc_scan_end(void)
@@ -8282,9 +8294,25 @@ void filc_vscan(void *al, va_list ap)
     filc_panic("unchecked sscanf");
 #endif
     va_copy(aq, ap);
+    filc_scan_va_save = save;
+    filc_scan_va_depth0 = -1;
+    filc_scan_va_idx0 = 0;
+    {
+        int i;
+        for (i = 0; i < filc_va_nbinds; i++) {
+            if (filc_va_binds[i].save != save)
+                continue;
+            filc_scan_va_depth0 = filc_va_binds[i].depth;
+            if (filc_scan_va_depth0 >= 0 && filc_scan_va_depth0 < call_depth)
+                filc_scan_va_idx0 = call_va_idx[filc_scan_va_depth0];
+            break;
+        }
+    }
     filc_scan_va(2, &aq, 0, save);
     va_end(aq);
 }
+
+#include "filc_scan.inc"
 
 /* asprintf stores a glibc buffer. Remember the slot, then copy. */
 static __thread void *filc_asp_ptr;
@@ -11243,13 +11271,15 @@ static int ent_sscanf(const char *s, const char *fmt, ...)
     int r;
     filc_strlen(filc_call_get(0), s);
     filc_fmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_str(filc_call_get(0), s);
     va_start(ap, fmt);
     va_copy(aq, ap);
     filc_scan_va(1, &aq, 2, NULL);
     va_end(aq);
-    r = vsscanf(s, fmt, ap);
+    va_copy(aq, ap);
+    r = filc_scan_iexec(aq, 2);
+    va_end(aq);
     va_end(ap);
-    filc_scan_adopt(r);
     return r;
 }
 
@@ -11258,13 +11288,15 @@ static int ent_fscanf(FILE *fp, const char *fmt, ...)
     va_list ap, aq;
     int r;
     filc_fmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_file(fp, 0);
     va_start(ap, fmt);
     va_copy(aq, ap);
     filc_scan_va(1, &aq, 2, NULL);
     va_end(aq);
-    r = vfscanf(fp, fmt, ap);
+    va_copy(aq, ap);
+    r = filc_scan_iexec(aq, 2);
+    va_end(aq);
     va_end(ap);
-    filc_scan_adopt(r);
     return r;
 }
 
@@ -11273,45 +11305,41 @@ static int ent_scanf(const char *fmt, ...)
     va_list ap, aq;
     int r;
     filc_fmt_begin(filc_call_get(0), fmt);
+    filc_scan_from_file(NULL, 0);
     va_start(ap, fmt);
     va_copy(aq, ap);
     filc_scan_va(1, &aq, 1, NULL);
     va_end(aq);
-    r = vscanf(fmt, ap);
+    va_copy(aq, ap);
+    r = filc_scan_iexec(aq, 1);
+    va_end(aq);
     va_end(ap);
-    filc_scan_adopt(r);
     return r;
 }
 
 static int ent_vsscanf(const char *s, const char *fmt, va_list ap)
 {
-    int r;
     filc_strlen(filc_call_get(0), s);
     filc_fmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_str(filc_call_get(0), s);
     filc_vscan(filc_call_get(2), ap);
-    r = vsscanf(s, fmt, ap);
-    filc_scan_adopt(r);
-    return r;
+    return filc_scan_vexec(filc_call_get(2), ap);
 }
 
 static int ent_vfscanf(FILE *fp, const char *fmt, va_list ap)
 {
-    int r;
     filc_fmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_file(fp, 0);
     filc_vscan(filc_call_get(2), ap);
-    r = vfscanf(fp, fmt, ap);
-    filc_scan_adopt(r);
-    return r;
+    return filc_scan_vexec(filc_call_get(2), ap);
 }
 
 static int ent_vscanf(const char *fmt, va_list ap)
 {
-    int r;
     filc_fmt_begin(filc_call_get(0), fmt);
+    filc_scan_from_file(NULL, 0);
     filc_vscan(filc_call_get(1), ap);
-    r = vscanf(fmt, ap);
-    filc_scan_adopt(r);
-    return r;
+    return filc_scan_vexec(filc_call_get(1), ap);
 }
 
 static int ent_wscanf(const wchar_t *fmt, ...)
@@ -11319,13 +11347,15 @@ static int ent_wscanf(const wchar_t *fmt, ...)
     va_list ap, aq;
     int r;
     filc_wfmt_begin(filc_call_get(0), fmt);
+    filc_scan_from_file(NULL, 1);
     va_start(ap, fmt);
     va_copy(aq, ap);
     filc_scan_va(1, &aq, 1, NULL);
     va_end(aq);
-    r = vwscanf(fmt, ap);
+    va_copy(aq, ap);
+    r = filc_scan_iexec(aq, 1);
+    va_end(aq);
     va_end(ap);
-    filc_scan_adopt(r);
     return r;
 }
 
@@ -11334,13 +11364,15 @@ static int ent_fwscanf(FILE *fp, const wchar_t *fmt, ...)
     va_list ap, aq;
     int r;
     filc_wfmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_file(fp, 1);
     va_start(ap, fmt);
     va_copy(aq, ap);
     filc_scan_va(1, &aq, 2, NULL);
     va_end(aq);
-    r = vfwscanf(fp, fmt, ap);
+    va_copy(aq, ap);
+    r = filc_scan_iexec(aq, 2);
+    va_end(aq);
     va_end(ap);
-    filc_scan_adopt(r);
     return r;
 }
 
@@ -11350,45 +11382,41 @@ static int ent_swscanf(const wchar_t *s, const wchar_t *fmt, ...)
     int r;
     filc_wcslen(filc_call_get(0), s);
     filc_wfmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_wstr(filc_call_get(0), s);
     va_start(ap, fmt);
     va_copy(aq, ap);
     filc_scan_va(1, &aq, 2, NULL);
     va_end(aq);
-    r = vswscanf(s, fmt, ap);
+    va_copy(aq, ap);
+    r = filc_scan_iexec(aq, 2);
+    va_end(aq);
     va_end(ap);
-    filc_scan_adopt(r);
     return r;
 }
 
 static int ent_vwscanf(const wchar_t *fmt, va_list ap)
 {
-    int r;
     filc_wfmt_begin(filc_call_get(0), fmt);
+    filc_scan_from_file(NULL, 1);
     filc_vscan(filc_call_get(1), ap);
-    r = vwscanf(fmt, ap);
-    filc_scan_adopt(r);
-    return r;
+    return filc_scan_vexec(filc_call_get(1), ap);
 }
 
 static int ent_vfwscanf(FILE *fp, const wchar_t *fmt, va_list ap)
 {
-    int r;
     filc_wfmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_file(fp, 1);
     filc_vscan(filc_call_get(2), ap);
-    r = vfwscanf(fp, fmt, ap);
-    filc_scan_adopt(r);
-    return r;
+    return filc_scan_vexec(filc_call_get(2), ap);
 }
 
 static int ent_vswscanf(const wchar_t *s, const wchar_t *fmt, va_list ap)
 {
-    int r;
     filc_wcslen(filc_call_get(0), s);
     filc_wfmt_begin(filc_call_get(1), fmt);
+    filc_scan_from_wstr(filc_call_get(0), s);
     filc_vscan(filc_call_get(2), ap);
-    r = vswscanf(s, fmt, ap);
-    filc_scan_adopt(r);
-    return r;
+    return filc_scan_vexec(filc_call_get(2), ap);
 }
 
 static int ent_asprintf(char **strp, const char *fmt, ...)

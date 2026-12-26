@@ -604,8 +604,8 @@ fscan_oob nostd skip:exited-0-without-the-abort-the-name-promises
 fscan_ro host abort
 fscan_ro nostd skip:exited-0-without-the-abort-the-name-promises
 
-fscan_s host abort
-fscan_s nostd ok
+fscan_s host ok
+fscan_s nostd skip:freestanding-scanf-has-no-%s
 
 fseek_ok host ok
 fseek_ok nostd ok
@@ -2704,8 +2704,8 @@ scan_m_oob nostd skip:exited-0-without-the-abort-the-name-promises
 scan_m_star host abort
 scan_m_star nostd ok
 
-scan_m_wide host abort
-scan_m_wide nostd ok
+scan_m_wide host ok
+scan_m_wide nostd skip:freestanding-scanf-has-no-%mls
 
 scan_ok host ok
 scan_ok nostd skip:promised-ok-but-aborted-filc-null-capability
@@ -2719,14 +2719,20 @@ scan_p_oob nostd abort
 scan_ro host abort
 scan_ro nostd abort
 
+scan_s_oob host abort
+scan_s_oob nostd skip:exited-0-without-the-abort-the-name-promises
+
 scan_set_ok host ok
 scan_set_ok nostd skip:promised-ok-but-exited-2
 
 scan_set_oob host abort
 scan_set_oob nostd skip:exited-0-without-the-abort-the-name-promises
 
-scan_set_open host abort
-scan_set_open nostd ok
+scan_set_open host ok
+scan_set_open nostd skip:freestanding-scanf-has-no-scanset
+
+scan_set_uob host abort
+scan_set_uob nostd skip:exited-0-without-the-abort-the-name-promises
 
 sched_ok host ok
 sched_ok nostd ok
@@ -2908,8 +2914,8 @@ sscanf_oob nostd skip:exited-0-without-the-abort-the-name-promises
 sscanf_ro host abort
 sscanf_ro nostd skip:exited-0-without-the-abort-the-name-promises
 
-sscanf_s host abort
-sscanf_s nostd ok
+sscanf_s host ok
+sscanf_s nostd skip:freestanding-scanf-has-no-%s
 
 stat_oob host abort
 stat_oob nostd abort
@@ -3328,8 +3334,8 @@ vscan_oob nostd skip:exited-0-without-the-abort-the-name-promises
 vscan_pos host abort
 vscan_pos nostd ok
 
-vscan_s host abort
-vscan_s nostd ok
+vscan_s host ok
+vscan_s nostd skip:freestanding-scanf-has-no-%s
 
 vsprintf_oob host abort
 vsprintf_oob nostd abort
@@ -3664,8 +3670,8 @@ wide_oob nostd abort
 wide_ro host abort
 wide_ro nostd abort
 
-wide_scan host abort
-wide_scan nostd ok
+wide_scan host ok
+wide_scan nostd skip:freestanding-scanf-has-no-%ls
 
 wide_src host abort
 wide_src nostd ok
@@ -3742,11 +3748,14 @@ writev_oob nostd abort
 wscan_fmt host abort
 wscan_fmt nostd abort
 
-wscan_is host abort
-wscan_is nostd ok
+wscan_is host ok
+wscan_is nostd skip:freestanding-scanf-has-no-%s
 
-wscan_ls host abort
-wscan_ls nostd ok
+wscan_ls host ok
+wscan_ls nostd skip:freestanding-scanf-has-no-%ls
+
+wscan_ls_oob host abort
+wscan_ls_oob nostd skip:exited-0-without-the-abort-the-name-promises
 
 wscan_ok host ok
 wscan_ok nostd skip:promised-ok-but-exited-1
@@ -3757,8 +3766,8 @@ wscan_oob nostd abort
 wscan_ro host abort
 wscan_ro nostd abort
 
-wscan_s host abort
-wscan_s nostd ok
+wscan_s host ok
+wscan_s nostd skip:freestanding-scanf-has-no-%s
 
 wscan_src host abort
 wscan_src nostd abort

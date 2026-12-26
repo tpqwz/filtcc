@@ -2765,6 +2765,22 @@ static void filc_emit_scan(int src_i, int fmt_i, int dest0, int nb, int wide)
         filc_push_ival(src_i);
         filc_finish_intercept(wide ? TOK_filc_wcslen : TOK_filc_strlen, 2);
         gfunc_call(2);
+        filc_push_caparg(src_i);
+        filc_push_ival(src_i);
+        filc_finish_intercept(wide ? TOK_filc_scan_from_wstr
+            : TOK_filc_scan_from_str, 2);
+        gfunc_call(2);
+    } else if (fmt_i == 1) {
+        /* fscanf/fwscanf: argument 0 is the FILE*. */
+        filc_push_ival(0);
+        vpushi(wide);
+        filc_finish_intercept(TOK_filc_scan_from_file, 2);
+        gfunc_call(2);
+    } else {
+        vpushi(0);
+        vpushi(wide);
+        filc_finish_intercept(TOK_filc_scan_from_file, 2);
+        gfunc_call(2);
     }
     filc_push_caparg(fmt_i);
     filc_push_ival(fmt_i);
@@ -2783,7 +2799,11 @@ static void filc_emit_scan(int src_i, int fmt_i, int dest0, int nb, int wide)
     }
     vpush_helper_func(TOK_filc_scan_end);
     gfunc_call(0);
-    filc_scan_adopt_pending = 1;
+}
+
+static void filc_emit_scan_exec(void)
+{
+    vpush_helper_func(TOK_filc_scan_exec);
 }
 
 /* Format was recorded by filc_fmt_begin. ap_i is the va_list argument. */
@@ -2793,7 +2813,13 @@ static void filc_emit_vscan(int ap_i)
     filc_push_ival(ap_i);
     filc_finish_intercept(TOK_filc_vscan, 2);
     gfunc_call(2);
-    filc_scan_adopt_pending = 1;
+}
+
+static void filc_emit_vscan_exec(int ap_i)
+{
+    filc_push_caparg(ap_i);
+    filc_push_ival(ap_i);
+    filc_finish_intercept(TOK_filc_scan_vexec, 2);
 }
 
 /* printf family, stdio passthroughs, and mmap. Returns 1 if rewritten.
@@ -2942,22 +2968,22 @@ static int filc_try_stdio(const char *name, int *pnb, Sym *sym)
     if (!strcmp(name, "swscanf") && nb >= 2 && sym) {
         filc_spill_call(nb);
         filc_emit_scan(0, 1, 2, nb, 1);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_scan_exec();
+        *pnb = 0;
         return 1;
     }
     if (!strcmp(name, "fwscanf") && nb >= 2 && sym) {
         filc_spill_call(nb);
         filc_emit_scan(-1, 1, 2, nb, 1);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_scan_exec();
+        *pnb = 0;
         return 1;
     }
     if (!strcmp(name, "wscanf") && nb >= 1 && sym) {
         filc_spill_call(nb);
         filc_emit_scan(-1, 0, 1, nb, 1);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_scan_exec();
+        *pnb = 0;
         return 1;
     }
     if (!strcmp(name, "vswscanf") && nb == 3 && sym) {
@@ -2970,55 +2996,67 @@ static int filc_try_stdio(const char *name, int *pnb, Sym *sym)
         filc_push_ival(1);
         filc_finish_intercept(TOK_filc_wfmt_begin, 2);
         gfunc_call(2);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_scan_from_wstr, 2);
+        gfunc_call(2);
         filc_emit_vscan(2);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_vscan_exec(2);
+        *pnb = 2;
         return 1;
     }
     if (!strcmp(name, "vfwscanf") && nb == 3 && sym) {
         filc_spill_call(nb);
+        filc_push_ival(0);
+        vpushi(1);
+        filc_finish_intercept(TOK_filc_scan_from_file, 2);
+        gfunc_call(2);
         filc_push_caparg(1);
         filc_push_ival(1);
         filc_finish_intercept(TOK_filc_wfmt_begin, 2);
         gfunc_call(2);
         filc_emit_vscan(2);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_vscan_exec(2);
+        *pnb = 2;
         return 1;
     }
     if (!strcmp(name, "vwscanf") && nb == 2 && sym) {
         filc_spill_call(nb);
+        vpushi(0);
+        vpushi(1);
+        filc_finish_intercept(TOK_filc_scan_from_file, 2);
+        gfunc_call(2);
         filc_push_caparg(0);
         filc_push_ival(0);
         filc_finish_intercept(TOK_filc_wfmt_begin, 2);
         gfunc_call(2);
         filc_emit_vscan(1);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_vscan_exec(1);
+        *pnb = 2;
         return 1;
     }
     if (!strcmp(name, "sscanf") && nb >= 2 && sym) {
         /* Source and format must contain a NUL. Each storing conversion
-         * then checks its destination. The libc call keeps the original
-         * arguments. %s without a width is rejected by filc_scan_end. */
+         * then checks its destination. The runtime scanner writes the
+         * fields, including a %s with no width. */
         filc_spill_call(nb);
         filc_emit_scan(0, 1, 2, nb, 0);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_scan_exec();
+        *pnb = 0;
         return 1;
     }
     if (!strcmp(name, "fscanf") && nb >= 2 && sym) {
         filc_spill_call(nb);
         filc_emit_scan(-1, 1, 2, nb, 0);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_scan_exec();
+        *pnb = 0;
         return 1;
     }
     if (!strcmp(name, "scanf") && nb >= 1 && sym) {
         filc_spill_call(nb);
         filc_emit_scan(-1, 0, 1, nb, 0);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_scan_exec();
+        *pnb = 0;
         return 1;
     }
     if (!strcmp(name, "vsscanf") && nb == 3 && sym) {
@@ -3031,31 +3069,43 @@ static int filc_try_stdio(const char *name, int *pnb, Sym *sym)
         filc_push_ival(1);
         filc_finish_intercept(TOK_filc_fmt_begin, 2);
         gfunc_call(2);
+        filc_push_caparg(0);
+        filc_push_ival(0);
+        filc_finish_intercept(TOK_filc_scan_from_str, 2);
+        gfunc_call(2);
         filc_emit_vscan(2);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_vscan_exec(2);
+        *pnb = 2;
         return 1;
     }
     if (!strcmp(name, "vfscanf") && nb == 3 && sym) {
         filc_spill_call(nb);
+        filc_push_ival(0);
+        vpushi(0);
+        filc_finish_intercept(TOK_filc_scan_from_file, 2);
+        gfunc_call(2);
         filc_push_caparg(1);
         filc_push_ival(1);
         filc_finish_intercept(TOK_filc_fmt_begin, 2);
         gfunc_call(2);
         filc_emit_vscan(2);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_vscan_exec(2);
+        *pnb = 2;
         return 1;
     }
     if (!strcmp(name, "vscanf") && nb == 2 && sym) {
         filc_spill_call(nb);
+        vpushi(0);
+        vpushi(0);
+        filc_finish_intercept(TOK_filc_scan_from_file, 2);
+        gfunc_call(2);
         filc_push_caparg(0);
         filc_push_ival(0);
         filc_finish_intercept(TOK_filc_fmt_begin, 2);
         gfunc_call(2);
         filc_emit_vscan(1);
-        filc_repush(sym, nb);
-        *pnb = nb;
+        filc_emit_vscan_exec(1);
+        *pnb = 2;
         return 1;
     }
     if (!strcmp(name, "mmap") && nb == 6) {
