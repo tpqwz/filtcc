@@ -1653,6 +1653,10 @@ ST_FUNC int gfunc_sret(CType *vt, int variadic, CType *ret, int *align, int *reg
 /* -filc: x86_64 gfunc_call sets this around the stack copy of a struct
  * argument. The copy's destination has no capability until tccgen covers it. */
 ST_FUNC void filc_struct_arg_copy(int on);
+/* Last destination covered by a struct stack-argument copy, or 0. */
+ST_FUNC int filc_last_arg_temp(void);
+/* Bind vtop to a covered stack-argument temporary. */
+ST_FUNC void filc_bind_arg_temp(int slot);
 ST_FUNC void gfunc_call(int nb_args);
 ST_FUNC void gfunc_prolog(Sym *func_sym);
 ST_FUNC void gfunc_epilog(void);
