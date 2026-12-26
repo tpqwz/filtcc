@@ -1,7 +1,7 @@
 /* filc_libpthread.c - pthread calls for -filc -nostdlib.
  * Compiled with -filc. The clone, the futex, and the once word live
  * in filc_thr.c, which is not instrumented. pthread_create does not
- * read its attribute. A mutex is 16 writable bytes and is not
+ * read its attribute. A mutex is 16 writable bytes. Kind 1 is
  * recursive. A mutex attribute is 4 bytes and stores the kind only.
  * The collector does not suspend these threads or scan their stacks.
  *
@@ -13,9 +13,11 @@
 extern void *filc_thr_create(void *fn, void *arg);
 extern void *filc_thr_join(unsigned long id);
 extern unsigned long filc_thr_self(void);
-extern int filc_thr_mu_init(void *m);
+extern int filc_thr_mu_init(void *m, int kind);
 extern int filc_thr_mu_lock(void *m);
 extern int filc_thr_mu_unlock(void *m);
+extern int filc_thr_mu_trylock(void *m);
+extern int filc_thr_mu_destroy(void *m);
 extern int filc_thr_once_claim(volatile int *once);
 extern void filc_thr_once_finish(volatile int *once);
 extern int filc_thr_kill(unsigned long id, int sig);
@@ -55,23 +57,60 @@ pthread_t pthread_self(void)
     return (pthread_t)filc_thr_self();
 }
 
+/* Touch 16 bytes through the caller's capability. A mutex can sit
+ * inside a larger object, so the pointer is not always the lower. */
+static void filc_mu_touch(pthread_mutex_t *m)
+{
+    unsigned char *b = (unsigned char *)m;
+    unsigned char sink;
+    int i;
+
+    for (i = 0; i < 16; i++) {
+        sink = b[i];
+        b[i] = sink;
+    }
+}
+
 int pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *a)
 {
-    (void)a;
-    filc_check(m, m, 16, 1);
-    return filc_thr_mu_init(m);
+    int kind = 0;
+
+    filc_mu_touch(m);
+    if (a) {
+        const unsigned char *b = (const unsigned char *)a;
+        unsigned char sink;
+        int i;
+
+        for (i = 0; i < 4; i++)
+            sink = b[i];
+        (void)sink;
+        kind = (int)b[0];
+    }
+    return filc_thr_mu_init(m, kind);
 }
 
 int pthread_mutex_lock(pthread_mutex_t *m)
 {
-    filc_check(m, m, 16, 1);
+    filc_mu_touch(m);
     return filc_thr_mu_lock(m);
 }
 
 int pthread_mutex_unlock(pthread_mutex_t *m)
 {
-    filc_check(m, m, 16, 1);
+    filc_mu_touch(m);
     return filc_thr_mu_unlock(m);
+}
+
+int pthread_mutex_trylock(pthread_mutex_t *m)
+{
+    filc_mu_touch(m);
+    return filc_thr_mu_trylock(m);
+}
+
+int pthread_mutex_destroy(pthread_mutex_t *m)
+{
+    filc_mu_touch(m);
+    return filc_thr_mu_destroy(m);
 }
 
 int pthread_once(pthread_once_t *once, void (*fn)(void))

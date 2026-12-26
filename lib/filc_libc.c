@@ -18,6 +18,8 @@ unsigned long strlen(const char *s)
 #endif
 
 #ifdef FILC_LIBC_memcpy
+extern void filc_xfer_caps(void *d, void *s, unsigned long n);
+
 void *memcpy(void *d, const void *s, unsigned long n)
 {
     unsigned char *dd = d;
@@ -25,11 +27,15 @@ void *memcpy(void *d, const void *s, unsigned long n)
     unsigned long i;
     for (i = 0; i < n; i++)
         dd[i] = ss[i];
+    /* A byte copy does not move the capability stored beside a pointer. */
+    filc_xfer_caps(d, (void *)s, n);
     return d;
 }
 #endif
 
 #ifdef FILC_LIBC_memmove
+extern void filc_xfer_caps(void *d, void *s, unsigned long n);
+
 void *memmove(void *d, const void *s, unsigned long n)
 {
     unsigned char *dd = d;
@@ -44,6 +50,7 @@ void *memmove(void *d, const void *s, unsigned long n)
         for (i = n; i > 0; i--)
             dd[i - 1] = ss[i - 1];
     }
+    filc_xfer_caps(d, (void *)s, n);
     return d;
 }
 #endif
@@ -171,6 +178,20 @@ extern long filc_syscall(long n, long a, long b, long c, long d, long e,
 extern int *__errno_location(void);
 
 int open(const char *path, int flags, unsigned mode)
+{
+    const char *s = path;
+    int r;
+    while (*s)
+        s++;
+    r = (int)filc_syscall(2, (long)path, flags, (long)mode, 0, 0, 0);
+    if (r < 0)
+        *__errno_location() = -r;
+    return r;
+}
+
+/* Same path walk and syscall as open. On this ABI the 64-bit name is
+ * the large-file spelling of that call. */
+int open64(const char *path, int flags, unsigned mode)
 {
     const char *s = path;
     int r;
@@ -487,6 +508,8 @@ void explicit_bzero(void *d, unsigned long n)
 #endif
 
 #ifdef FILC_LIBC_bcopy
+extern void filc_xfer_caps(void *d, void *s, unsigned long n);
+
 void bcopy(const void *s, void *d, unsigned long n)
 {
     unsigned char *dd = d;
@@ -502,6 +525,7 @@ void bcopy(const void *s, void *d, unsigned long n)
         for (i = n; i > 0; i--)
             dd[i - 1] = ss[i - 1];
     }
+    filc_xfer_caps(d, (void *)s, n);
 }
 #endif
 
@@ -552,6 +576,8 @@ char *rindex(const char *s, int c)
 #endif
 
 #ifdef FILC_LIBC_mempcpy
+extern void filc_xfer_caps(void *d, void *s, unsigned long n);
+
 void *mempcpy(void *d, const void *s, unsigned long n)
 {
     unsigned char *dd = d;
@@ -560,6 +586,7 @@ void *mempcpy(void *d, const void *s, unsigned long n)
 
     for (i = 0; i < n; i++)
         dd[i] = ss[i];
+    filc_xfer_caps(d, (void *)s, n);
     return dd + n;
 }
 #endif
@@ -3778,20 +3805,208 @@ static void filc_out_s(struct FilcOut *o, const char *s)
         filc_out_ch(o, *s++);
 }
 
+/* Precision stops at the count. Each examined byte is a checked read,
+ * so a precision past the object aborts even when the bytes are not NUL. */
+static void filc_out_sn(struct FilcOut *o, const char *s, int prec)
+{
+    int i;
+
+    if (prec < 0) {
+        filc_out_s(o, s);
+        return;
+    }
+    for (i = 0; i < prec && s[i]; i++)
+        filc_out_ch(o, s[i]);
+}
+
+struct FilcConv {
+    char conv;
+    int arg;
+    int prec_arg;
+    int prec;
+    const char *next;
+};
+
+enum {
+    FILC_FA_GAP = 0,
+    FILC_FA_INT = 1,
+    FILC_FA_PTR = 2
+};
+
+/* p points at the first character after '%'. */
+static void filc_parse_conv(const char *p, struct FilcConv *c)
+{
+    int v;
+    const char *q;
+
+    c->arg = 0;
+    c->prec_arg = -1;
+    c->prec = -1;
+    c->conv = 0;
+    if (*p >= '1' && *p <= '9') {
+        q = p;
+        v = 0;
+        while (*q >= '0' && *q <= '9')
+            v = v * 10 + (*q++ - '0');
+        if (*q == '$') {
+            c->arg = v;
+            p = q + 1;
+        }
+    }
+    if (*p == '.') {
+        p++;
+        if (*p == '*') {
+            p++;
+            c->prec_arg = 0;
+            c->prec = -2;
+            if (*p >= '1' && *p <= '9') {
+                q = p;
+                v = 0;
+                while (*q >= '0' && *q <= '9')
+                    v = v * 10 + (*q++ - '0');
+                if (*q == '$') {
+                    c->prec_arg = v;
+                    p = q + 1;
+                }
+            }
+        } else {
+            v = 0;
+            while (*p >= '0' && *p <= '9')
+                v = v * 10 + (*p++ - '0');
+            c->prec = v;
+        }
+    }
+    c->conv = *p;
+    c->next = *p ? p + 1 : p;
+}
+
+/* Record the type of each positional argument the format names.
+ * A gap stays FILC_FA_GAP and is skipped as one pointer-sized slot,
+ * which matches int and pointer arguments on this ABI. */
+static int filc_fmt_types(const char *fmt, unsigned char *ty, int max)
+{
+    int maxn = 0;
+    int seq = 0;
+    struct FilcConv c;
+
+    while (*fmt) {
+        int idx;
+        if (*fmt != '%') {
+            fmt++;
+            continue;
+        }
+        fmt++;
+        if (*fmt == 0 || *fmt == '%') {
+            if (*fmt)
+                fmt++;
+            continue;
+        }
+        filc_parse_conv(fmt, &c);
+        if (c.prec_arg >= 0) {
+            idx = c.prec_arg ? c.prec_arg : ++seq;
+            if (idx >= 1 && idx <= max)
+                ty[idx] = FILC_FA_INT;
+            if (idx > maxn)
+                maxn = idx;
+        }
+        idx = c.arg ? c.arg : ++seq;
+        if (c.conv == 's' || c.conv == 'd') {
+            if (idx >= 1 && idx <= max)
+                ty[idx] = (c.conv == 's') ? FILC_FA_PTR : FILC_FA_INT;
+            if (idx > maxn)
+                maxn = idx;
+        }
+        fmt = c.next;
+    }
+    return maxn;
+}
+
+extern void *filc_va_peek(void *lower, void *ap);
+extern int filc_cap_contains(void *cap, unsigned long val);
+
+/* A positional format may omit an earlier argument. An integer gap
+ * must not consume a pointer capability; a pointer gap must. The
+ * next capability matches the gap only when that argument is the
+ * pointer the capability names. */
+static int filc_gap_is_ptr(va_list ap, int idx)
+{
+    unsigned gp0;
+    char *save;
+    unsigned long val;
+    unsigned off;
+
+    (void)idx;
+    gp0 = ap->gp_offset;
+    save = ap->reg_save_area;
+    if (!save)
+        return 0;
+    off = gp0;
+    if (off + 8u > 48u)
+        return 0;
+    val = *(unsigned long *)(save + off);
+    return filc_cap_contains(filc_va_peek(ap, ap), val);
+}
+
+static int filc_fmt_has_pos(const char *fmt)
+{
+    while (*fmt) {
+        const char *q;
+        if (*fmt != '%') {
+            fmt++;
+            continue;
+        }
+        fmt++;
+        q = fmt;
+        while (*q && *q != '%' && *q != 's' && *q != 'd') {
+            if (*q == '$')
+                return 1;
+            q++;
+        }
+        fmt = q;
+    }
+    return 0;
+}
+
 /* va_arg stays in the variadic function. A helper would take the wrong caps. */
 #define FILC_RUN_FORMAT(FP, BUF, N, RET) \
     do { \
         struct FilcOut filc_o; \
         va_list filc_ap; \
         const char *filc_fmt = fmt; \
+        unsigned char filc_ty[33]; \
+        void *filc_pv[33]; \
+        int filc_iv[33]; \
+        int filc_i; \
+        int filc_maxn; \
+        int filc_posmode; \
         filc_o.fp = (FP); \
         filc_o.buf = (BUF); \
         filc_o.n = (N); \
         filc_o.count = 0; \
         filc_o.err = 0; \
         filc_o.heap = 0; \
+        for (filc_i = 0; filc_i < 33; filc_i++) { \
+            filc_ty[filc_i] = 0; \
+            filc_pv[filc_i] = 0; \
+            filc_iv[filc_i] = 0; \
+        } \
+        filc_maxn = filc_fmt_types(fmt, filc_ty, 32); \
+        filc_posmode = filc_fmt_has_pos(fmt); \
         va_start(filc_ap, fmt); \
+        if (filc_posmode) { \
+            for (filc_i = 1; filc_i <= filc_maxn; filc_i++) { \
+                if (filc_ty[filc_i] == FILC_FA_INT) \
+                    filc_iv[filc_i] = va_arg(filc_ap, int); \
+                else if (filc_ty[filc_i] == FILC_FA_PTR) \
+                    filc_pv[filc_i] = va_arg(filc_ap, void *); \
+                else if (filc_gap_is_ptr(filc_ap, filc_i)) \
+                    filc_pv[filc_i] = va_arg(filc_ap, void *); \
+                else \
+                    (void)va_arg(filc_ap, unsigned long); \
+            } \
+        } \
         while (*filc_fmt && !filc_o.err) { \
+            struct FilcConv filc_c; \
             if (*filc_fmt != '%') { \
                 filc_out_ch(&filc_o, *filc_fmt++); \
                 continue; \
@@ -3802,12 +4017,33 @@ static void filc_out_s(struct FilcOut *o, const char *s)
             if (*filc_fmt == '%') { \
                 filc_out_ch(&filc_o, '%'); \
                 filc_fmt++; \
-            } else if (*filc_fmt == 'd') { \
-                filc_out_d(&filc_o, va_arg(filc_ap, int)); \
-                filc_fmt++; \
-            } else if (*filc_fmt == 's') { \
-                filc_out_s(&filc_o, va_arg(filc_ap, const char *)); \
-                filc_fmt++; \
+                continue; \
+            } \
+            filc_parse_conv(filc_fmt, &filc_c); \
+            if (filc_c.conv == 'd' || filc_c.conv == 's') { \
+                int filc_prec = filc_c.prec; \
+                if (filc_c.prec_arg >= 0) { \
+                    if (filc_posmode) \
+                        filc_prec = filc_iv[filc_c.prec_arg ? filc_c.prec_arg : 0]; \
+                    else \
+                        filc_prec = va_arg(filc_ap, int); \
+                } \
+                if (filc_c.conv == 'd') { \
+                    int filc_v; \
+                    if (filc_posmode) \
+                        filc_v = filc_iv[filc_c.arg]; \
+                    else \
+                        filc_v = va_arg(filc_ap, int); \
+                    filc_out_d(&filc_o, filc_v); \
+                } else { \
+                    const char *filc_s; \
+                    if (filc_posmode) \
+                        filc_s = (const char *)filc_pv[filc_c.arg]; \
+                    else \
+                        filc_s = va_arg(filc_ap, const char *); \
+                    filc_out_sn(&filc_o, filc_s, filc_prec); \
+                } \
+                filc_fmt = filc_c.next; \
             } else { \
                 filc_out_ch(&filc_o, *filc_fmt++); \
             } \
@@ -4095,6 +4331,11 @@ static FILE *filc_io_fdopen(int fd, const char *mode)
 }
 
 FILE *fopen(const char *path, const char *mode)
+{
+    return filc_io_open(path, mode);
+}
+
+FILE *fopen64(const char *path, const char *mode)
 {
     return filc_io_open(path, mode);
 }
@@ -4575,25 +4816,74 @@ int __isoc99_sscanf(const char *s, const char *fmt, ...)
         filc_o.count = 0; \
         filc_o.err = 0; \
         filc_o.heap = (HEAP); \
-        while (*filc_fmt && !filc_o.err) { \
-            if (*filc_fmt != '%') { \
-                filc_out_ch(&filc_o, *filc_fmt++); \
-                continue; \
+        { \
+            unsigned char filc_ty[33]; \
+            void *filc_pv[33]; \
+            int filc_iv[33]; \
+            int filc_i; \
+            int filc_maxn; \
+            int filc_posmode; \
+            for (filc_i = 0; filc_i < 33; filc_i++) { \
+                filc_ty[filc_i] = 0; \
+                filc_pv[filc_i] = 0; \
+                filc_iv[filc_i] = 0; \
             } \
-            filc_fmt++; \
-            if (*filc_fmt == 0) \
-                break; \
-            if (*filc_fmt == '%') { \
-                filc_out_ch(&filc_o, '%'); \
+            filc_maxn = filc_fmt_types(fmt, filc_ty, 32); \
+            filc_posmode = filc_fmt_has_pos(fmt); \
+            if (filc_posmode) { \
+                for (filc_i = 1; filc_i <= filc_maxn; filc_i++) { \
+                    if (filc_ty[filc_i] == FILC_FA_INT) \
+                        filc_iv[filc_i] = va_arg(AP, int); \
+                    else if (filc_ty[filc_i] == FILC_FA_PTR) \
+                        filc_pv[filc_i] = va_arg(AP, void *); \
+                    else if (filc_gap_is_ptr(AP, filc_i)) \
+                        filc_pv[filc_i] = va_arg(AP, void *); \
+                    else \
+                        (void)va_arg(AP, unsigned long); \
+                } \
+            } \
+            while (*filc_fmt && !filc_o.err) { \
+                struct FilcConv filc_c; \
+                if (*filc_fmt != '%') { \
+                    filc_out_ch(&filc_o, *filc_fmt++); \
+                    continue; \
+                } \
                 filc_fmt++; \
-            } else if (*filc_fmt == 'd') { \
-                filc_out_d(&filc_o, va_arg(AP, int)); \
-                filc_fmt++; \
-            } else if (*filc_fmt == 's') { \
-                filc_out_s(&filc_o, va_arg(AP, const char *)); \
-                filc_fmt++; \
-            } else { \
-                filc_out_ch(&filc_o, *filc_fmt++); \
+                if (*filc_fmt == 0) \
+                    break; \
+                if (*filc_fmt == '%') { \
+                    filc_out_ch(&filc_o, '%'); \
+                    filc_fmt++; \
+                    continue; \
+                } \
+                filc_parse_conv(filc_fmt, &filc_c); \
+                if (filc_c.conv == 'd' || filc_c.conv == 's') { \
+                    int filc_prec = filc_c.prec; \
+                    if (filc_c.prec_arg >= 0) { \
+                        if (filc_posmode) \
+                            filc_prec = filc_iv[filc_c.prec_arg ? filc_c.prec_arg : 0]; \
+                        else \
+                            filc_prec = va_arg(AP, int); \
+                    } \
+                    if (filc_c.conv == 'd') { \
+                        int filc_v; \
+                        if (filc_posmode) \
+                            filc_v = filc_iv[filc_c.arg]; \
+                        else \
+                            filc_v = va_arg(AP, int); \
+                        filc_out_d(&filc_o, filc_v); \
+                    } else { \
+                        const char *filc_s; \
+                        if (filc_posmode) \
+                            filc_s = (const char *)filc_pv[filc_c.arg]; \
+                        else \
+                            filc_s = va_arg(AP, const char *); \
+                        filc_out_sn(&filc_o, filc_s, filc_prec); \
+                    } \
+                    filc_fmt = filc_c.next; \
+                } else { \
+                    filc_out_ch(&filc_o, *filc_fmt++); \
+                } \
             } \
         } \
         if (!filc_o.err) \
@@ -5235,6 +5525,7 @@ FILE *tmpfile(void)
 #include <limits.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 extern long filc_syscall(long n, long a, long b, long c, long d, long e,
@@ -5328,6 +5619,33 @@ int lstat(const char *path, struct stat *buf)
     filc_fs_cstr(path);
     filc_fs_touch((unsigned char *)buf, sizeof *buf);
     return (int)filc_fs_ret(filc_syscall(6, (long)path, (long)buf, 0, 0, 0, 0));
+}
+
+/* x86_64 struct stat and struct stat64 are both 144 bytes, and the
+ * kernel stat syscalls already fill that layout. */
+int stat64(const char *path, struct stat *buf)
+{
+    filc_fs_cstr(path);
+    filc_fs_touch((unsigned char *)buf, sizeof *buf);
+    return (int)filc_fs_ret(filc_syscall(4, (long)path, (long)buf, 0, 0, 0, 0));
+}
+
+int fstat64(int fd, struct stat *buf)
+{
+    filc_fs_touch((unsigned char *)buf, sizeof *buf);
+    return (int)filc_fs_ret(filc_syscall(5, fd, (long)buf, 0, 0, 0, 0));
+}
+
+int lstat64(const char *path, struct stat *buf)
+{
+    filc_fs_cstr(path);
+    filc_fs_touch((unsigned char *)buf, sizeof *buf);
+    return (int)filc_fs_ret(filc_syscall(6, (long)path, (long)buf, 0, 0, 0, 0));
+}
+
+int fchmod(int fd, mode_t mode)
+{
+    return (int)filc_fs_ret(filc_syscall(91, fd, (long)mode, 0, 0, 0, 0));
 }
 
 int fstatat(int fd, const char *path, struct stat *buf, int flag)
@@ -5625,6 +5943,15 @@ int futimens(int fd, const struct timespec times[2])
     if (times)
         filc_fs_touch((unsigned char *)times, sizeof(struct timespec) * 2);
     return (int)filc_fs_ret(filc_syscall(280, fd, 0, (long)times, 0, 0, 0));
+}
+
+/* A null times array means both stamps are now. Two timevals are 32 bytes. */
+int utimes(const char *path, const struct timeval *times)
+{
+    filc_fs_cstr(path);
+    if (times)
+        filc_fs_touch((unsigned char *)times, sizeof(struct timeval) * 2);
+    return (int)filc_fs_ret(filc_syscall(132, (long)path, (long)times, 0, 0, 0, 0));
 }
 
 /* Kernel statfs. 120 bytes on this abi. The two fsid words pack with

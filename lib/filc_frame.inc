@@ -1063,6 +1063,64 @@ void *filc_va_take(void *lower, void *ap)
     return filc_take_save(save);
 }
 
+/* Next variadic pointer capability, without consuming it. */
+void *filc_va_peek(void *lower, void *ap)
+{
+    int cur, i, depth, idx;
+    char *save;
+
+    if (call_depth <= 0)
+        return NULL;
+    cur = call_depth - 1;
+    if (call_va_own[cur]) {
+        idx = call_va_idx[cur];
+        if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
+            return NULL;
+        return call_caps[cur][idx];
+    }
+    if (!ap)
+        return NULL;
+    filc_check(lower, (char *)ap + 16, sizeof(void *), 0);
+    save = *(char **)((char *)ap + 16);
+    if (!save)
+        return NULL;
+    for (i = 0; i < filc_va_nbinds; i++) {
+        if (filc_va_binds[i].save != save)
+            continue;
+        depth = filc_va_binds[i].depth;
+        if (depth < 0 || depth >= call_depth || !call_va_own[depth])
+            return NULL;
+        idx = call_va_idx[depth];
+        if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
+            return NULL;
+        return call_caps[depth][idx];
+    }
+    return NULL;
+}
+
+/* 1 if val lies inside the object named by cap. */
+int filc_cap_contains(void *cap, unsigned long val)
+{
+    filc_object *o;
+    uintptr_t lo;
+
+    if (!cap)
+        return 0;
+    filc_lock();
+    o = filc_lookup(cap);
+    if (!o || !o->payload) {
+        filc_unlock();
+        return 0;
+    }
+    lo = (uintptr_t)o->payload;
+    if ((uintptr_t)val >= lo && (uintptr_t)val - lo < o->size) {
+        filc_unlock();
+        return 1;
+    }
+    filc_unlock();
+    return 0;
+}
+
 /* 1 if the compiler should install variadic caps.
  * 0 means a stack copy already carries aux; do not take.
  * A zero-size object is the overflow cursor from filc_va_start: grow

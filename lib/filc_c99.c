@@ -785,11 +785,24 @@ int mbsinit(const void *ps)
     return 1;
 }
 
+static void filc_mb_touch_src(const char *s, unsigned long n)
+{
+    unsigned long i;
+    unsigned char sink = 0;
+
+    for (i = 0; i < n; i++)
+        sink |= (unsigned char)s[i];
+    (void)sink;
+}
+
 unsigned long mbrtowc(int *pwc, const char *s, unsigned long n, void *ps)
 {
     (void)ps;
     if (!s)
         return 0;
+    /* The count is the source range, including bytes the conversion
+     * does not consume. */
+    filc_mb_touch_src(s, n);
     if (n == 0)
         return (unsigned long)-2;
     if ((unsigned char)*s == 0) {
@@ -810,7 +823,8 @@ unsigned long mbrlen(const char *s, unsigned long n, void *ps)
 {
     (void)ps;
     if (!s)
-        return 0;
+        filc_panic("null capability");
+    filc_mb_touch_src(s, n);
     if (n == 0)
         return (unsigned long)-2;
     if ((unsigned char)*s == 0)
@@ -830,6 +844,11 @@ unsigned long wcrtomb(char *s, int wc, void *ps)
     if ((unsigned)wc > 127) {
         filc_seterr(84);
         return (unsigned long)-1;
+    }
+    /* C locale stores one byte. Touch that destination byte. */
+    {
+        char sink = *s;
+        *s = sink;
     }
     *s = (char)wc;
     return 1;
@@ -3913,6 +3932,19 @@ void *mmap(void *addr, unsigned long length, int prot, int flags, int fd,
     return filc_map_publish((void *)r, length, prot);
 }
 
+void *mmap64(void *addr, unsigned long length, int prot, int flags, int fd,
+    long offset)
+{
+    long r;
+
+    r = filc_syscall(9, (long)addr, (long)length, prot, flags, fd, offset);
+    if (r < 0) {
+        filc_seterr((int)-r);
+        return filc_map_publish((void *)-1, 0, 0);
+    }
+    return filc_map_publish((void *)r, length, prot);
+}
+
 int munmap(void *addr, unsigned long length)
 {
     return filc_unmap_map(addr, length);
@@ -4237,6 +4269,26 @@ long pread(int fd, void *buf, unsigned long n, long off)
 }
 
 long pwrite(int fd, const void *buf, unsigned long n, long off)
+{
+    long r;
+
+    if (n && filc_acc(buf, n) == 256)
+        return 0;
+    r = filc_syscall(18, fd, (long)buf, (long)n, off, 0, 0);
+    return filc_iov_end(r);
+}
+
+long pread64(int fd, void *buf, unsigned long n, long off)
+{
+    long r;
+
+    if (n)
+        filc_rw(buf, n);
+    r = filc_syscall(17, fd, (long)buf, (long)n, off, 0, 0);
+    return filc_iov_end(r);
+}
+
+long pwrite64(int fd, const void *buf, unsigned long n, long off)
 {
     long r;
 
@@ -5169,6 +5221,13 @@ int fcntl(int fd, int cmd, long arg)
     return (int)filc_iov_end(r);
 }
 
+int fcntl64(int fd, int cmd, long arg)
+{
+    long r = filc_syscall(72, fd, cmd, arg, 0, 0, 0);
+
+    return (int)filc_iov_end(r);
+}
+
 int pipe2(int *fds, int flags)
 {
     long r;
@@ -5219,6 +5278,13 @@ int usleep(unsigned usec)
 }
 
 int ftruncate(int fd, long length)
+{
+    long r = filc_syscall(77, fd, length, 0, 0, 0, 0);
+
+    return (int)filc_iov_end(r);
+}
+
+int ftruncate64(int fd, long length)
 {
     long r = filc_syscall(77, fd, length, 0, 0, 0, 0);
 
@@ -6573,6 +6639,18 @@ void *readdir(void *dir)
     return ent;
 }
 
+void *readdir64(void *dir)
+{
+    void *ent;
+
+    if (!dir)
+        filc_panic("null capability");
+    ent = filc_dir_read(dir);
+    if (!ent)
+        filc_set_ret(0);
+    return ent;
+}
+
 static void filc_dirent_copy(struct filc_dirent *d, struct filc_dirent *s)
 {
     unsigned long i;
@@ -7717,4 +7795,238 @@ char *inet_ntoa(struct filc_in_addr in)
     }
     filc_ntoa_buf[n] = 0;
     return filc_ntoa_buf;
+}
+
+/* Linux request bits: size is 14 bits at shift 16, direction at shift 30.
+ * A zero size leaves the third argument as an integer. */
+int ioctl(int fd, unsigned long req, long arg)
+{
+    unsigned size = (unsigned)((req >> 16) & 0x3fffu);
+    unsigned dir = (unsigned)((req >> 30) & 3u);
+    long r;
+
+    if (size) {
+        if (dir == 1u) {
+            if (filc_acc((const unsigned char *)arg, size) == 256)
+                return 0;
+        } else
+            filc_rw((void *)arg, size);
+    }
+    r = filc_syscall(16, fd, (long)req, arg, 0, 0, 0);
+    return (int)filc_iov_end(r);
+}
+
+static char filc_pw_name[64];
+static char filc_pw_passwd[64];
+static char filc_pw_gecos[128];
+static char filc_pw_dir[128];
+static char filc_pw_shell[64];
+static struct {
+    char *pw_name;
+    char *pw_passwd;
+    unsigned pw_uid;
+    unsigned pw_gid;
+    char *pw_gecos;
+    char *pw_dir;
+    char *pw_shell;
+} filc_pw;
+
+static int filc_pw_copy(char *dst, unsigned long max, const char *src,
+    unsigned long n)
+{
+    unsigned long i;
+
+    if (n + 1 > max)
+        return -1;
+    for (i = 0; i < n; i++)
+        dst[i] = src[i];
+    dst[n] = 0;
+    return 0;
+}
+
+static int filc_pw_num(const char *s, unsigned long n, unsigned *out)
+{
+    unsigned long i, v;
+
+    if (!n)
+        return -1;
+    v = 0;
+    for (i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return -1;
+        v = v * 10 + (unsigned)(s[i] - '0');
+        if (v > 0xfffffffful)
+            return -1;
+    }
+    *out = (unsigned)v;
+    return 0;
+}
+
+static int filc_pw_fill(const char *line, unsigned want)
+{
+    const char *f[7];
+    unsigned long n[7];
+    unsigned long i, k, start;
+    unsigned uid, gid;
+
+    i = 0;
+    for (k = 0; k < 7; k++) {
+        start = i;
+        while (line[i] && line[i] != ':' && !(k == 6 && line[i] == '\n'))
+            i++;
+        f[k] = line + start;
+        n[k] = i - start;
+        if (k < 6) {
+            if (line[i] != ':')
+                return 0;
+            i++;
+        }
+    }
+    if (filc_pw_num(f[2], n[2], &uid) < 0 || uid != want)
+        return 0;
+    if (filc_pw_num(f[3], n[3], &gid) < 0)
+        return 0;
+    if (filc_pw_copy(filc_pw_name, sizeof filc_pw_name, f[0], n[0]) < 0)
+        return -1;
+    if (filc_pw_copy(filc_pw_passwd, sizeof filc_pw_passwd, f[1], n[1]) < 0)
+        return -1;
+    if (filc_pw_copy(filc_pw_gecos, sizeof filc_pw_gecos, f[4], n[4]) < 0)
+        return -1;
+    if (filc_pw_copy(filc_pw_dir, sizeof filc_pw_dir, f[5], n[5]) < 0)
+        return -1;
+    if (filc_pw_copy(filc_pw_shell, sizeof filc_pw_shell, f[6], n[6]) < 0)
+        return -1;
+    filc_pw.pw_name = filc_pw_name;
+    filc_pw.pw_passwd = filc_pw_passwd;
+    filc_pw.pw_uid = uid;
+    filc_pw.pw_gid = gid;
+    filc_pw.pw_gecos = filc_pw_gecos;
+    filc_pw.pw_dir = filc_pw_dir;
+    filc_pw.pw_shell = filc_pw_shell;
+    return 1;
+}
+
+void *getpwuid(unsigned uid)
+{
+    char chunk[256];
+    char line[512];
+    unsigned long linelen;
+    int skip, got;
+    long fd, r, i;
+
+    fd = filc_syscall(2, (long)"/etc/passwd", 0, 0, 0, 0, 0);
+    if (fd < 0) {
+        filc_set_ret(0);
+        return 0;
+    }
+    linelen = 0;
+    skip = 0;
+    for (;;) {
+        r = filc_syscall(0, fd, (long)chunk, 256, 0, 0, 0);
+        if (r < 0) {
+            filc_syscall(3, fd, 0, 0, 0, 0, 0);
+            filc_set_ret(0);
+            return 0;
+        }
+        if (r == 0)
+            break;
+        for (i = 0; i < r; i++) {
+            if (chunk[i] == '\n') {
+                if (!skip) {
+                    line[linelen] = 0;
+                    got = filc_pw_fill(line, uid);
+                    if (got) {
+                        filc_syscall(3, fd, 0, 0, 0, 0, 0);
+                        if (got < 0) {
+                            filc_seterr(34);
+                            filc_set_ret(0);
+                            return 0;
+                        }
+                        return &filc_pw;
+                    }
+                }
+                linelen = 0;
+                skip = 0;
+            } else if (!skip) {
+                if (linelen + 1 >= sizeof line)
+                    skip = 1;
+                else
+                    line[linelen++] = chunk[i];
+            }
+        }
+    }
+    if (!skip && linelen) {
+        line[linelen] = 0;
+        got = filc_pw_fill(line, uid);
+        if (got > 0) {
+            filc_syscall(3, fd, 0, 0, 0, 0, 0);
+            return &filc_pw;
+        }
+    }
+    filc_syscall(3, fd, 0, 0, 0, 0, 0);
+    filc_set_ret(0);
+    return 0;
+}
+
+static void filc_assert_walk(const char *s)
+{
+    if (!s)
+        filc_panic("null capability");
+    while (*s)
+        s++;
+}
+
+static unsigned filc_assert_put(char *dst, unsigned line)
+{
+    char tmp[16];
+    unsigned n = 0, i;
+
+    if (line == 0) {
+        dst[0] = '0';
+        return 1;
+    }
+    while (line) {
+        tmp[n++] = (char)('0' + (line % 10));
+        line /= 10;
+    }
+    for (i = 0; i < n; i++)
+        dst[i] = tmp[n - 1 - i];
+    return n;
+}
+
+static void filc_assert_write(const char *s)
+{
+    unsigned n = 0;
+
+    while (s[n])
+        n++;
+    if (n)
+        filc_syscall(1, 2, (long)s, n, 0, 0, 0);
+}
+
+void __assert_fail(const char *assertion, const char *file, unsigned line,
+    const char *function)
+{
+    char num[16];
+    unsigned n;
+
+    filc_assert_walk(assertion);
+    filc_assert_walk(file);
+    if (function)
+        filc_assert_walk(function);
+    filc_assert_write(file);
+    filc_syscall(1, 2, (long)":", 1, 0, 0, 0);
+    n = filc_assert_put(num, line);
+    filc_syscall(1, 2, (long)num, n, 0, 0, 0);
+    filc_syscall(1, 2, (long)": ", 2, 0, 0, 0);
+    if (function) {
+        filc_assert_write(function);
+        filc_syscall(1, 2, (long)": ", 2, 0, 0, 0);
+    }
+    filc_assert_write("Assertion `");
+    filc_assert_write(assertion);
+    filc_assert_write("' failed.\n");
+    filc_syscall(231, 134, 0, 0, 0, 0, 0);
+    for (;;)
+        ;
 }

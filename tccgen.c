@@ -1685,6 +1685,44 @@ static int filc_cover_stack_addr(int offset, int size, int flags)
     return slot;
 }
 
+/* A case label can sit inside a block after that block's declarations.
+ * Jumping to the label skips those declarations, so cover the locals
+ * that are already in scope and refresh their capability slots. */
+static void filc_recover_locals(void)
+{
+    Sym *s;
+    if (!filc_on())
+        return;
+    for (s = local_stack; s; s = s->prev) {
+        int size, align;
+        CType ty;
+        if (!s->filc_slot)
+            continue;
+        if ((s->r & VT_VALMASK) != VT_LOCAL)
+            continue;
+        if (s->r & VT_SYM)
+            continue;
+        if (s->type.t & VT_VLA)
+            continue;
+        size = type_size(&s->type, &align);
+        if (size <= 0)
+            continue;
+        ty.t = VT_PTR;
+        ty.ref = NULL;
+        vset(&ty, VT_LOCAL, s->c);
+        vpushs((addr_t)size);
+        vpushi(0);
+        vpush_helper_func(TOK_filc_cover);
+        vrott(4);
+        gfunc_call(3);
+        filc_store_reg(REG_IRET, VT_PTR, s->filc_slot);
+        filc_push_saved(s->filc_slot, FILC_KIND_SLOT);
+        vpush_helper_func(TOK_filc_track);
+        vrott(2);
+        gfunc_call(1);
+    }
+}
+
 /* Cover the object whose address or lvalue is vtop. Globals are not
  * tracked; stack objects are, so function exit can drop them. */
 static void filc_cover_pushed(int flags, int track)
@@ -12960,6 +12998,7 @@ again:
             if (filc_on()) {
                 vpush_helper_func(TOK_filc_untrack_below);
                 gfunc_call(0);
+                filc_recover_locals();
                 if (filc_lab) {
                     CType ty;
                     if (!filc_lab->filc_slot)
@@ -13091,6 +13130,30 @@ static void init_putz(init_params *p, unsigned long c, int size)
     init_assert(p, c + size);
     if (p->sec) {
         /* nothing to do because globals are already set to zero */
+    } else if (filc_on()) {
+        /* gfunc_call does not publish argument capabilities. The
+         * freestanding memset then sees a null lower. Cover the local
+         * before the initializer and pass that lower to filc_memset. */
+        CType ty;
+        int slot, kind, daddr;
+        vset(&int_type, VT_LOCAL | VT_LVAL, (int)c);
+        filc_bind_local_lvalue((int)c);
+        kind = vtop->filc_kind;
+        slot = vtop->filc_slot;
+        filc_materialize_addr();
+        daddr = filc_raw_slot();
+        gv(RC_INT);
+        filc_store_reg(vtop->r & VT_VALMASK, VT_PTR, daddr);
+        vpop();
+        ty.t = VT_PTR;
+        ty.ref = NULL;
+        filc_push_saved(slot, kind);
+        vset(&ty, VT_LOCAL | VT_LVAL, daddr);
+        vpushi(0);
+        vpushs((addr_t)size);
+        vpush_helper_func(TOK_filc_memset);
+        vrott(5);
+        gfunc_call(4);
     } else {
         vpush_helper_func(TOK_memset);
         vseti(VT_LOCAL, c);
