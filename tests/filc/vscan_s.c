@@ -1,5 +1,6 @@
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 static int wrap(const char *s, va_list ap)
 {
@@ -19,6 +20,10 @@ static int go(const char *s, ...)
 int main(void)
 {
     char b[8];
-    (void)go("hi", b);
+    int n;
+
+    n = go("hi", b);
+    if (n != 1 || strcmp(b, "hi") != 0)
+        return 1;
     return 0;
 }

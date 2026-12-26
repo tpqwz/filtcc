@@ -447,10 +447,11 @@ check a positional `%N$` destination the same way. `%N$*` stores
 nothing. `%p` stores one pointer. A scanset with a width stores
 that many bytes plus a NUL. `%ms` and `%m[...]` copy a
 NUL-terminated filc string. `%mc` copies an exact byte count.
-A wide `%m`, a scanset with no width, and a `%s` without a width
-still panic. `asprintf` and `vasprintf` check the format the same
-way as `printf`, require a writable `char **`, and copy the glibc
-buffer into a filc string. `canonicalize_file_name` does the same
+A `%s` without a width, a scanset with no width, and a wide
+`%m` store into the destination, or into a filc object for `%m`,
+and panic if the field does not fit. `asprintf` and `vasprintf`
+check the format the same way as `printf`, require a writable
+`char **`, and copy the glibc buffer into a filc string. `canonicalize_file_name` does the same
 for a path. `mkostemp`, `mkstemps`, and `mkostemps` check a writable
 template. `getlogin_r`, `ttyname_r`, and `ptsname_r` check `buflen`
 writable bytes. `execv`, `execvp`, `execve`, `execvpe`, `fexecve`,
