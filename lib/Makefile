@@ -145,7 +145,11 @@ $(X)%.o : %.S $(TCC)
 $(TOP)/%.o : %.c $(TCC)
 	$S$(XCC) -c $< -o $@ $(XFLAGS)
 
-$(TOP)/filc_rt.o : filc_rt.c filc_scan.inc $(TCC)
+FILC_RT_INC = filc_core.inc filc_mem.inc filc_wchar.inc filc_time.inc \
+	filc_string.inc filc_frame.inc filc_posix.inc filc_dl.inc filc_stdio.inc \
+	filc_fmt.inc filc_scan.inc filc_map.inc filc_entry.inc filc_adapt.inc \
+	filc_gc.inc
+$(TOP)/filc_rt.o : filc_rt.c $(FILC_RT_INC) $(TCC)
 	$S$(XCC) -c filc_rt.c -o $@ $(XFLAGS)
 
 $(TOP)/bcheck.o : XFLAGS += $(BFLAGS)
