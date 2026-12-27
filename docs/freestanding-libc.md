@@ -75,6 +75,14 @@ desktops compiled with `-filc`.
 Ordinary `-filc` links the host copies. `lib/filc_rt.c` is compiled
 without `-filc`.
 
+SQLite 3.55.0 linked with `-filc -nostdlib` on this libc.
+`--version` and a `hello-filc` query succeeded. The 18 names
+added for that link are `__assert_fail`, `fchmod`, `fcntl64`,
+`fopen64`, `fstat64`, `ftruncate64`, `getpwuid`, `ioctl`,
+`lstat64`, `mmap64`, `open64`, `pread64`,
+`pthread_mutex_destroy`, `pthread_mutex_trylock`, `pwrite64`,
+`readdir64`, `stat64`, and `utimes`.
+
 `-filc -nostdlib` is the start of that libc. The trusted runtime,
 the checked helpers, and `filc_crt.a` are linked. Host crt and host
 libc are not. `filc_crt.a` supplies `_start` when the program does
