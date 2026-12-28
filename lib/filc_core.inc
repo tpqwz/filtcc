@@ -24,35 +24,10 @@ static char *filc_raw_cur;
 static size_t filc_raw_left;
 static int filc_raw_busy;
 
-static void filc_crit_enter(void);
-static void filc_crit_leave(void);
-static void filc_crit_recheck(void);
+static void filc_raw_acquire(void);
+static void filc_raw_release(void);
 static void *filc_raw_memcpy(void *d, const void *s, size_t n);
 static void *filc_raw_memset(void *d, int c, size_t n);
-
-static void filc_raw_acquire(void)
-{
-    int v;
-    filc_crit_enter();
-    for (;;) {
-        v = 1;
-        __asm__ __volatile__("xchgl %0, %1" : "+r"(v), "+m"(filc_raw_busy)
-            : : "memory");
-        if (!v) {
-            filc_crit_recheck();
-            return;
-        }
-        while (*(volatile int *)&filc_raw_busy)
-            __asm__ __volatile__("pause");
-    }
-}
-
-static void filc_raw_release(void)
-{
-    __asm__ __volatile__("" : : : "memory");
-    *(volatile int *)&filc_raw_busy = 0;
-    filc_crit_leave();
-}
 
 /* 16-byte steps up to 4 KiB, then 256-byte steps up to 16 KiB. */
 static unsigned filc_raw_class(size_t n)
@@ -397,10 +372,7 @@ static void filc_resolve_libc(void);
 static void filc_maybe_gc(void);
 void filc_panic(const char *msg);
 
-static void filc_compiler_barrier(void)
-{
-    __asm__ __volatile__("" : : : "memory");
-}
+#define filc_compiler_barrier() __asm__ __volatile__("" : : : "memory")
 
 /* tcc does not predefine __ATOMIC_SEQ_CST. A locked add is the counter
  * these paths need, and it stays correct when two threads lock at once. */
@@ -937,37 +909,30 @@ static void filc_init_lock(void)
     filc_ready = 1;
 }
 
-static void filc_init_once(void)
+#define filc_init_once() do { \
+        if (!filc_ready) \
+            pthread_once(&filc_once, filc_init_lock); \
+    } while (0)
+
+static void filc_crit_mask(void)
 {
-    if (!filc_ready)
-        pthread_once(&filc_once, filc_init_lock);
-    filc_compiler_barrier();
+    pthread_sigmask(SIG_BLOCK, &filc_block_mask, &filc_saved_mask);
+    filc_crit_masked = 1;
 }
 
 /* Enter a region the stop-the-world handler must not interrupt. With
  * no user handlers this is a flag. Once one is installed, asynchronous
  * signals are blocked as well, so a handler cannot re-enter. */
-static void filc_crit_enter(void)
-{
-    if (filc_crit) {
-        filc_crit++;
-        return;
-    }
-    filc_init_once();
-    filc_crit = 1;
-    filc_compiler_barrier();
-    if (filc_use_mask) {
-        pthread_sigmask(SIG_BLOCK, &filc_block_mask, &filc_saved_mask);
-        filc_crit_masked = 1;
-    }
-}
+#define filc_crit_begin() do { \
+        filc_init_once(); \
+        filc_crit = 1; \
+        filc_compiler_barrier(); \
+        if (filc_use_mask) \
+            filc_crit_mask(); \
+    } while (0)
 
-static void filc_crit_leave(void)
+static void filc_crit_finish(void)
 {
-    if (filc_crit > 1) {
-        filc_crit--;
-        return;
-    }
     if (filc_crit_masked) {
         filc_crit_masked = 0;
         pthread_sigmask(SIG_SETMASK, &filc_saved_mask, NULL);
@@ -982,13 +947,51 @@ static void filc_crit_leave(void)
     }
 }
 
+#define filc_crit_end() do { \
+        filc_compiler_barrier(); \
+        if (filc_crit_masked || filc_stw_deferred) { \
+            filc_crit_finish(); \
+        } else { \
+            filc_crit = 0; \
+            filc_compiler_barrier(); \
+            if (filc_stw_deferred) \
+                filc_crit_finish(); \
+        } \
+    } while (0)
+
 /* After taking a lock, adopt masking if it was switched on meanwhile. */
-static void filc_crit_recheck(void)
+#define filc_crit_recheck() do { \
+        if (filc_use_mask && !filc_crit_masked) \
+            filc_crit_mask(); \
+    } while (0)
+
+static void filc_raw_acquire(void)
 {
-    if (filc_use_mask && !filc_crit_masked) {
-        pthread_sigmask(SIG_BLOCK, &filc_block_mask, &filc_saved_mask);
-        filc_crit_masked = 1;
+    int v;
+    if (filc_crit)
+        filc_crit++;
+    else
+        filc_crit_begin();
+    for (;;) {
+        v = 1;
+        __asm__ __volatile__("xchgl %0, %1" : "+r"(v), "+m"(filc_raw_busy)
+            : : "memory");
+        if (!v)
+            break;
+        while (*(volatile int *)&filc_raw_busy)
+            __asm__ __volatile__("pause");
     }
+    filc_crit_recheck();
+}
+
+static void filc_raw_release(void)
+{
+    filc_compiler_barrier();
+    *(volatile int *)&filc_raw_busy = 0;
+    if (filc_crit > 1)
+        filc_crit--;
+    else
+        filc_crit_end();
 }
 
 static void filc_lock(void)
@@ -998,7 +1001,7 @@ static void filc_lock(void)
         filc_lock_depth++;
         return;
     }
-    filc_crit_enter();
+    filc_crit_begin();
     if (!filc_me) {
         filc_cnt_add(&filc_entering, 1);
         filc_publish_self();
@@ -1028,7 +1031,7 @@ static void filc_unlock(void)
     filc_lock_depth--;
     pthread_mutex_unlock(&filc_mu);
     if (filc_lock_depth == 0)
-        filc_crit_leave();
+        filc_crit_end();
 }
 
 /* Taking both locks after raising the flag waits out any thread still

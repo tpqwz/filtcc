@@ -111,23 +111,9 @@ static __thread unsigned track_set_n;
 /* No entry of track_stk is below this address. */
 static __thread uintptr_t track_low;
 
-static unsigned filc_track_slot(void *p)
-{
-    uintptr_t x = (uintptr_t)p >> 3;
-    x *= (uintptr_t)0x9E3779B97F4A7C15ull;
-    return (unsigned)(x >> 32) & (track_set_n - 1);
-}
-
-static int filc_track_has(void *p)
-{
-    unsigned i;
-    if (!track_set_n)
-        return 0;
-    for (i = filc_track_slot(p); track_set[i]; i = (i + 1) & (track_set_n - 1))
-        if (track_set[i] == p)
-            return 1;
-    return 0;
-}
+#define filc_track_slot(p) \
+    ((unsigned)((((uintptr_t)(p) >> 3) * (uintptr_t)0x9E3779B97F4A7C15ull) \
+        >> 32) & (track_set_n - 1))
 
 static void filc_track_put(void *p)
 {
@@ -175,11 +161,17 @@ static void filc_track_grow(void)
 
 void filc_track(void *lower)
 {
+    unsigned i;
     if (!lower)
         return;
     /* Loops re-cover the same stack address. One entry is enough. */
-    if (filc_track_has(lower))
-        return;
+    i = 0;
+    if (track_set_n) {
+        for (i = filc_track_slot(lower); track_set[i];
+             i = (i + 1) & (track_set_n - 1))
+            if (track_set[i] == lower)
+                return;
+    }
     if (track_n >= track_cap) {
         int nc = track_cap ? track_cap * 2 : 32;
         void **p = (void **)realloc(track_stk, (size_t)nc * sizeof(void *));
@@ -188,9 +180,12 @@ void filc_track(void *lower)
         track_stk = p;
         track_cap = nc;
     }
-    if ((unsigned)(track_n + 1) * 2 > track_set_n)
+    if ((unsigned)(track_n + 1) * 2 > track_set_n) {
         filc_track_grow();
-    filc_track_put(lower);
+        filc_track_put(lower);
+    } else {
+        track_set[i] = lower;
+    }
     if (track_n == 0 || (uintptr_t)lower < track_low)
         track_low = (uintptr_t)lower;
     track_stk[track_n++] = lower;
@@ -286,8 +281,11 @@ void filc_untrack_to(void *mark)
      * above the stack is a stale label, not a request to do that. */
     if (m < 0)
         return;
-    if (m > track_n)
-        m = track_n;
+    if (m >= track_n) {
+        if (filc_nlabs)
+            filc_clamp_lab_marks();
+        return;
+    }
     while (track_n > m) {
         void *lower = track_stk[--track_n];
         filc_track_del(lower);
@@ -872,7 +870,8 @@ void filc_untrack_below(void)
     limit = (char *)fp;
 #endif
     if (track_n == 0 || track_low >= (uintptr_t)limit) {
-        filc_clamp_lab_marks();
+        if (filc_nlabs)
+            filc_clamp_lab_marks();
         return;
     }
     low = (uintptr_t)-1;

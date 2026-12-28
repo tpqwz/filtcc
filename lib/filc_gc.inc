@@ -404,7 +404,10 @@ void filc_collect(void)
     filc_apply_inits();
     if (filc_in_gc || filc_inits_running)
         return;
-    filc_in_gc = 1;
+    /* Only one thread may collect. A second collector could be parked
+     * by the first while holding filc_thr_mu. */
+    if (!filc_host_cas(&filc_in_gc, 0, 1))
+        return;
     filc_lock();
     if (filc_cnt_load(&filc_nthreads) <= 1
         && filc_cnt_load(&filc_entering) == 0 && filc_stacks_known()) {
@@ -424,7 +427,8 @@ void filc_collect(void)
         }
     }
     filc_raise_threshold();
-    filc_in_gc = 0;
+    filc_compiler_barrier();
+    *(volatile int *)&filc_in_gc = 0;
 }
 
 size_t filc_freed_count(void)
