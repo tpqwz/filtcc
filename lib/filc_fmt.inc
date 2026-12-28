@@ -583,7 +583,7 @@ static void *filc_fmt_cap_hold(int depth, int from, void *p)
     best_sz = ~(size_t)0;
     addr = (uintptr_t)p;
     filc_lock();
-    for (i = from; i < FILC_MAX_PTR_ARGS; i++) {
+    for (i = from; i < call_n[depth]; i++) {
         void *cap;
         filc_object *o;
         uintptr_t lo, hi;
@@ -1346,11 +1346,11 @@ void filc_scan_adopt(int n)
             ? (size_t)filc_scan_m_exact[i] : strlen(g) + 1;
         d = filc_malloc(nb);
         if (!d) {
-            free(g);
+            filc_libc_free(g);
             filc_panic("out of memory");
         }
         memcpy(d, g, nb);
-        free(g);
+        filc_libc_free(g);
         filc_store_ptr(filc_scan_m_cap[i], filc_scan_m_ptr[i], d,
             (uintptr_t)d);
     }
@@ -1447,11 +1447,11 @@ int filc_asprintf_adopt(int n)
         return n;
     d = filc_malloc((size_t)n + 1);
     if (!d) {
-        free(g);
+        filc_libc_free(g);
         filc_panic("out of memory");
     }
     memcpy(d, g, (size_t)n + 1);
-    free(g);
+    filc_libc_free(g);
     filc_store_ptr(pl, strp, d, (uintptr_t)d);
     return n;
 }

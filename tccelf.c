@@ -1823,6 +1823,58 @@ ST_FUNC void tccelf_add_crtend(TCCState *s1)
 #endif /* TCC_TARGET_UNIX */
 
 #ifndef TCC_TARGET_PE
+#ifdef TCC_TARGET_X86_64
+/* Send a hosted -filc program's calls to libc signal installers through
+ * the wrappers in filc_dlglue.o, so the runtime sees new handlers. A
+ * program that defines the name itself keeps its definition. */
+static void tcc_filc_wrap_signals(TCCState *s1)
+{
+    static const char *const names[][2] = {
+        { "signal", "filc_wrap_signal" },
+        { "ssignal", "filc_wrap_ssignal" },
+        { "bsd_signal", "filc_wrap_bsd_signal" },
+        { "sysv_signal", "filc_wrap_sysv_signal" },
+        { "__sysv_signal", "filc_wrap___sysv_signal" },
+        { "sigset", "filc_wrap_sigset" },
+        { "sigaction", "filc_wrap_sigaction" },
+        { "__sigaction", "filc_wrap___sigaction" },
+    };
+    int from[8], to[8];
+    int i, j, n = 0, sym_index;
+    ElfW(Sym) *sym;
+    Section *sr;
+    ElfW_Rel *rel;
+
+    for (i = 0; i < 8; i++) {
+        sym_index = find_elf_sym(symtab_section, names[i][0]);
+        if (!sym_index)
+            continue;
+        sym = &((ElfW(Sym) *)symtab_section->data)[sym_index];
+        if (sym->st_shndx != SHN_UNDEF)
+            continue;
+        from[n] = sym_index;
+        to[n] = set_global_sym(s1, names[i][1], NULL, 0);
+        n++;
+    }
+    if (!n)
+        return;
+    for (i = 1; i < s1->nb_sections; i++) {
+        sr = s1->sections[i];
+        if (sr->sh_type != SHT_RELX || sr->link != symtab_section)
+            continue;
+        for_each_elem(sr, 0, rel, ElfW_Rel) {
+            sym_index = ELFW(R_SYM)(rel->r_info);
+            for (j = 0; j < n; j++) {
+                if (sym_index == from[j]) {
+                    rel->r_info = ELFW(R_INFO)(to[j], ELFW(R_TYPE)(rel->r_info));
+                    break;
+                }
+            }
+        }
+    }
+}
+#endif
+
 /* add tcc runtime libraries */
 ST_FUNC void tcc_add_runtime(TCCState *s1)
 {
@@ -1850,6 +1902,9 @@ ST_FUNC void tcc_add_runtime(TCCState *s1)
         }
 #endif
         if (s1->filc) {
+#ifdef TCC_TARGET_X86_64
+            tcc_filc_wrap_signals(s1);
+#endif
             tcc_add_support(s1, "filc_rt.o");
             /* Strong filc_host_dl* that call glibc. The runtime's own
              * dl* calls are weak and return 0 until this object. */

@@ -23,8 +23,9 @@
  * Also in this runtime: a conservative heap GC (unreachable HEAP objects
  * are returned to the system; a reachable quarantined object stays so
  * use-after-free still panics), pointer stores that update the integer
- * and the capability under one lock, signals blocked while that lock is
- * held, setjmp anchors so longjmp drops abandoned stack objects, and
+ * and the capability under one lock, the collector's stop signal deferred
+ * while that lock is held, setjmp anchors so longjmp drops abandoned
+ * stack objects, and
  * standard-ABI entry points for indirect calls to the checked libc
  * subset (including strcpy, stpcpy, strncpy, stpncpy, strcat, strncat,
  * strnlen, strspn, strcspn, strpbrk, memcmp, memccpy, strndup, strtok,
@@ -315,9 +316,9 @@
  * __atomic_load/store/exchange/compare_exchange
  * update the integer and the capability under the same lock; memory
  * order is ignored, and compare_exchange matches integer bits only.
- * Inline asm is still unchecked. A signal handler that itself
- * runs user -filc code is stopped safely only because the lock blocks
- * signals; this is not a full signal model. Aux words are stored whole.
+ * Inline asm is still unchecked. Once a handler for an asynchronous
+ * signal is installed, the lock blocks signals so that handler cannot
+ * re-enter it; this is not a full signal model. Aux words are stored whole.
  * TCC object addresses can be odd, so the low bit is not a flag.
  * File-scope pointer initializers arrive as filc_init records. A later
  * cover may grow an object's size and never shrinks it. Code in this

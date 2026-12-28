@@ -63,7 +63,7 @@ static void filc_build_sorted(void)
 {
     int b, n = 0;
     filc_object *o;
-    for (b = 0; b < FILC_BUCKETS; b++)
+    for (b = 0; (unsigned)b < filc_nbuckets; b++)
         for (o = buckets[b]; o; o = o->next)
             n++;
     free(filc_sorted);
@@ -74,7 +74,7 @@ static void filc_build_sorted(void)
     filc_sorted = (filc_object **)malloc((size_t)n * sizeof(filc_object *));
     if (!filc_sorted)
         filc_panic("out of memory");
-    for (b = 0; b < FILC_BUCKETS; b++)
+    for (b = 0; (unsigned)b < filc_nbuckets; b++)
         for (o = buckets[b]; o; o = o->next)
             filc_sorted[filc_nsorted++] = o;
     filc_sort_objs(filc_sorted, filc_nsorted);
@@ -170,7 +170,7 @@ static void filc_mark_nonheap(void)
 {
     int b;
     filc_object *o;
-    for (b = 0; b < FILC_BUCKETS; b++)
+    for (b = 0; (unsigned)b < filc_nbuckets; b++)
         for (o = buckets[b]; o; o = o->next)
             if (!(o->flags & FILC_HEAP))
                 filc_mark_push(o);
@@ -185,7 +185,7 @@ static void filc_mark_live_tls(void)
     if (depth > FILC_MAX_DEPTH)
         depth = FILC_MAX_DEPTH;
     for (i = 0; i < depth; i++)
-        for (j = 0; j < FILC_MAX_PTR_ARGS; j++)
+        for (j = 0; j < call_n[i]; j++)
             if (call_caps[i][j])
                 filc_mark_word((uintptr_t)call_caps[i][j]);
     if (filc_ret_cap)
@@ -248,7 +248,7 @@ static void filc_bump_epoch(void)
     if (filc_epoch != 0)
         return;
     filc_epoch = 1;
-    for (b = 0; b < FILC_BUCKETS; b++)
+    for (b = 0; (unsigned)b < filc_nbuckets; b++)
         for (o = buckets[b]; o; o = o->next)
             o->mark = 0;
 }
@@ -256,12 +256,13 @@ static void filc_bump_epoch(void)
 static void filc_sweep(void)
 {
     int b;
-    for (b = 0; b < FILC_BUCKETS; b++) {
+    for (b = 0; (unsigned)b < filc_nbuckets; b++) {
         filc_object **pp = &buckets[b];
         filc_object *o;
         while ((o = *pp) != NULL) {
             if ((o->flags & FILC_HEAP) && o->mark != filc_epoch) {
                 *pp = o->next;
+                filc_nobjs--;
                 if (filc_heap_bytes >= o->alloc_size)
                     filc_heap_bytes -= o->alloc_size;
                 else

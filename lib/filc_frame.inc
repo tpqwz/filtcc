@@ -6,7 +6,7 @@ void filc_call_push(void)
 {
     if (call_depth >= FILC_MAX_DEPTH)
         filc_panic("call depth");
-    memset(call_caps[call_depth], 0, sizeof call_caps[0]);
+    call_n[call_depth] = 0;
     call_va_idx[call_depth] = 0;
     call_va_own[call_depth] = 0;
     call_depth++;
@@ -14,11 +14,23 @@ void filc_call_push(void)
 
 void filc_call_set(int idx, void *lower)
 {
+    int d, n;
     if (call_depth <= 0)
         filc_panic("no call frame");
     if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
         filc_panic("too many pointer args");
-    call_caps[call_depth - 1][idx] = lower;
+    d = call_depth - 1;
+    n = call_n[d];
+    if (idx >= n) {
+        while (n < idx)
+            call_caps[d][n++] = NULL;
+        call_caps[d][idx] = lower;
+        /* Publish the slot before the count that exposes it. */
+        filc_compiler_barrier();
+        call_n[d] = idx + 1;
+        return;
+    }
+    call_caps[d][idx] = lower;
 }
 
 void *filc_call_get(int idx)
@@ -28,7 +40,7 @@ void *filc_call_get(int idx)
      * panics at the check, which is safer than inventing a capability. */
     if (call_depth <= 0 || idx < 0 || idx >= FILC_MAX_PTR_ARGS)
         return NULL;
-    return call_caps[call_depth - 1][idx];
+    return filc_call_cap(call_depth - 1, idx);
 }
 
 void filc_call_pop(void)
@@ -93,16 +105,81 @@ void *filc_get_ret_at(int idx)
  * were never tracked). The mark is the depth at function entry. */
 static __thread void **track_stk;
 static __thread int track_n, track_cap;
+/* Open-addressed set of the entries in track_stk. */
+static __thread void **track_set;
+static __thread unsigned track_set_n;
+/* No entry of track_stk is below this address. */
+static __thread uintptr_t track_low;
+
+static unsigned filc_track_slot(void *p)
+{
+    uintptr_t x = (uintptr_t)p >> 3;
+    x *= (uintptr_t)0x9E3779B97F4A7C15ull;
+    return (unsigned)(x >> 32) & (track_set_n - 1);
+}
+
+static int filc_track_has(void *p)
+{
+    unsigned i;
+    if (!track_set_n)
+        return 0;
+    for (i = filc_track_slot(p); track_set[i]; i = (i + 1) & (track_set_n - 1))
+        if (track_set[i] == p)
+            return 1;
+    return 0;
+}
+
+static void filc_track_put(void *p)
+{
+    unsigned i = filc_track_slot(p);
+    while (track_set[i])
+        i = (i + 1) & (track_set_n - 1);
+    track_set[i] = p;
+}
+
+/* Backward-shift deletion keeps later probe chains reachable. */
+static void filc_track_del(void *p)
+{
+    unsigned mask = track_set_n - 1;
+    unsigned i, j, k;
+    for (i = filc_track_slot(p); track_set[i] != p; i = (i + 1) & mask)
+        if (!track_set[i])
+            return;
+    j = i;
+    for (;;) {
+        j = (j + 1) & mask;
+        if (!track_set[j])
+            break;
+        k = filc_track_slot(track_set[j]);
+        if (((j - k) & mask) >= ((j - i) & mask)) {
+            track_set[i] = track_set[j];
+            i = j;
+        }
+    }
+    track_set[i] = NULL;
+}
+
+static void filc_track_grow(void)
+{
+    unsigned n = track_set_n ? track_set_n * 2 : 64;
+    void **p = (void **)calloc(n, sizeof(*p));
+    int i;
+    if (!p)
+        filc_panic("out of memory");
+    free(track_set);
+    track_set = p;
+    track_set_n = n;
+    for (i = 0; i < track_n; i++)
+        filc_track_put(track_stk[i]);
+}
 
 void filc_track(void *lower)
 {
-    int i;
     if (!lower)
         return;
     /* Loops re-cover the same stack address. One entry is enough. */
-    for (i = 0; i < track_n; i++)
-        if (track_stk[i] == lower)
-            return;
+    if (filc_track_has(lower))
+        return;
     if (track_n >= track_cap) {
         int nc = track_cap ? track_cap * 2 : 32;
         void **p = (void **)realloc(track_stk, (size_t)nc * sizeof(void *));
@@ -111,6 +188,11 @@ void filc_track(void *lower)
         track_stk = p;
         track_cap = nc;
     }
+    if ((unsigned)(track_n + 1) * 2 > track_set_n)
+        filc_track_grow();
+    filc_track_put(lower);
+    if (track_n == 0 || (uintptr_t)lower < track_low)
+        track_low = (uintptr_t)lower;
     track_stk[track_n++] = lower;
 }
 
@@ -208,6 +290,7 @@ void filc_untrack_to(void *mark)
         m = track_n;
     while (track_n > m) {
         void *lower = track_stk[--track_n];
+        filc_track_del(lower);
         filc_uncover(lower);
     }
     filc_clamp_lab_marks();
@@ -781,16 +864,29 @@ void filc_untrack_below(void)
 {
     void *fp = __builtin_frame_address(0);
     char *limit;
+    uintptr_t low;
     int i = 0;
 #ifdef __x86_64__
     limit = (char *)fp + 16;
 #else
     limit = (char *)fp;
 #endif
+    if (track_n == 0 || track_low >= (uintptr_t)limit) {
+        filc_clamp_lab_marks();
+        return;
+    }
+    low = (uintptr_t)-1;
     while (i < track_n) {
         void *lower = track_stk[i];
         filc_object *o;
         int drop = 0;
+        /* The lower is the payload address. */
+        if ((char *)lower >= limit) {
+            if ((uintptr_t)lower < low)
+                low = (uintptr_t)lower;
+            i++;
+            continue;
+        }
         filc_lock();
         o = filc_lookup(lower);
         if (o && !(o->flags & (FILC_HEAP | FILC_FUNC))
@@ -798,12 +894,16 @@ void filc_untrack_below(void)
             drop = 1;
         filc_unlock();
         if (!drop) {
+            if ((uintptr_t)lower < low)
+                low = (uintptr_t)lower;
             i++;
             continue;
         }
         filc_uncover(lower);
+        filc_track_del(lower);
         track_stk[i] = track_stk[--track_n];
     }
+    track_low = low;
     /* A dropped entry can leave a label depth above the new track_n. */
     filc_clamp_lab_marks();
 }
@@ -1036,7 +1136,7 @@ static void *filc_va_take_at(int depth)
     idx = call_va_idx[depth];
     if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
         return NULL;
-    cap = call_caps[depth][idx];
+    cap = filc_call_cap(depth, idx);
     call_va_idx[depth] = idx + 1;
     return cap;
 }
@@ -1076,7 +1176,7 @@ void *filc_va_peek(void *lower, void *ap)
         idx = call_va_idx[cur];
         if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
             return NULL;
-        return call_caps[cur][idx];
+        return filc_call_cap(cur, idx);
     }
     if (!ap)
         return NULL;
@@ -1093,7 +1193,7 @@ void *filc_va_peek(void *lower, void *ap)
         idx = call_va_idx[depth];
         if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
             return NULL;
-        return call_caps[depth][idx];
+        return filc_call_cap(depth, idx);
     }
     return NULL;
 }
@@ -1219,7 +1319,7 @@ static void *filc_take_save(void *save)
         if (idx < 0 || idx >= FILC_MAX_PTR_ARGS)
             return NULL;
         call_va_idx[depth] = idx + 1;
-        return call_caps[depth][idx];
+        return filc_call_cap(depth, idx);
     }
     return NULL;
 }

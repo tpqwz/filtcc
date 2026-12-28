@@ -9,8 +9,65 @@ long filc_syscall(long n, long a, long b, long c, long d, long e, long f);
 
 struct filc_raw_hdr {
     size_t size;
+    /* Mapping length for a page-backed block. A slab block stores its
+     * size class with FILC_RAW_SLAB set. */
     size_t map;
 };
+
+#define FILC_RAW_SLAB ((size_t)1 << 63)
+#define FILC_RAW_CLASSES 304
+#define FILC_RAW_MAX 16384
+#define FILC_RAW_CHUNK ((size_t)256 * 1024)
+
+static void *filc_raw_free_list[FILC_RAW_CLASSES];
+static char *filc_raw_cur;
+static size_t filc_raw_left;
+static int filc_raw_busy;
+
+static void filc_crit_enter(void);
+static void filc_crit_leave(void);
+static void filc_crit_recheck(void);
+static void *filc_raw_memcpy(void *d, const void *s, size_t n);
+static void *filc_raw_memset(void *d, int c, size_t n);
+
+static void filc_raw_acquire(void)
+{
+    int v;
+    filc_crit_enter();
+    for (;;) {
+        v = 1;
+        __asm__ __volatile__("xchgl %0, %1" : "+r"(v), "+m"(filc_raw_busy)
+            : : "memory");
+        if (!v) {
+            filc_crit_recheck();
+            return;
+        }
+        while (*(volatile int *)&filc_raw_busy)
+            __asm__ __volatile__("pause");
+    }
+}
+
+static void filc_raw_release(void)
+{
+    __asm__ __volatile__("" : : : "memory");
+    *(volatile int *)&filc_raw_busy = 0;
+    filc_crit_leave();
+}
+
+/* 16-byte steps up to 4 KiB, then 256-byte steps up to 16 KiB. */
+static unsigned filc_raw_class(size_t n)
+{
+    if (n <= 4096)
+        return (unsigned)((n + 15) / 16 - 1);
+    return 256 + (unsigned)((n - 4096 + 255) / 256 - 1);
+}
+
+static size_t filc_raw_class_size(unsigned c)
+{
+    if (c < 256)
+        return (size_t)(c + 1) * 16;
+    return 4096 + (size_t)(c - 256 + 1) * 256;
+}
 
 static void *filc_raw_mmap(size_t n)
 {
@@ -31,76 +88,113 @@ static size_t filc_raw_maplen(size_t n)
 {
     size_t total, page;
     page = 4096;
-    if (n > (size_t)-1 - sizeof(struct filc_raw_hdr))
+    if (n > (size_t)-1 - sizeof(struct filc_raw_hdr) - page)
         return 0;
     total = n + sizeof(struct filc_raw_hdr);
     return (total + page - 1) & ~(page - 1);
 }
 
+/* Small blocks come from size-class free lists carved out of larger
+ * mappings. A recycled block is cleared, so every block starts zeroed
+ * as a fresh mapping did. */
 static void *filc_raw_malloc(size_t n)
 {
-    size_t map;
+    size_t map, need;
     char *block;
     struct filc_raw_hdr *h;
+    unsigned c;
+    void *p;
     if (n == 0)
         n = 1;
-    map = filc_raw_maplen(n);
-    if (!map)
-        return NULL;
-    block = filc_raw_mmap(map);
-    if (!block)
-        return NULL;
-    h = (struct filc_raw_hdr *)block;
+    if (n > FILC_RAW_MAX) {
+        map = filc_raw_maplen(n);
+        if (!map)
+            return NULL;
+        block = filc_raw_mmap(map);
+        if (!block)
+            return NULL;
+        h = (struct filc_raw_hdr *)block;
+        h->size = n;
+        h->map = map;
+        return block + sizeof(*h);
+    }
+    c = filc_raw_class(n);
+    need = sizeof(*h) + filc_raw_class_size(c);
+    filc_raw_acquire();
+    p = filc_raw_free_list[c];
+    if (p) {
+        filc_raw_free_list[c] = *(void **)p;
+        filc_raw_release();
+        filc_raw_memset(p, 0, filc_raw_class_size(c));
+        h = (struct filc_raw_hdr *)p - 1;
+        h->size = n;
+        return p;
+    }
+    if (filc_raw_left < need) {
+        block = filc_raw_mmap(FILC_RAW_CHUNK);
+        if (!block) {
+            filc_raw_release();
+            return NULL;
+        }
+        filc_raw_cur = block;
+        filc_raw_left = FILC_RAW_CHUNK;
+    }
+    h = (struct filc_raw_hdr *)filc_raw_cur;
+    filc_raw_cur += need;
+    filc_raw_left -= need;
+    filc_raw_release();
     h->size = n;
-    h->map = map;
-    return block + sizeof(*h);
+    h->map = FILC_RAW_SLAB | c;
+    return (char *)h + sizeof(*h);
 }
 
 static void filc_raw_free(void *p)
 {
     struct filc_raw_hdr *h;
+    unsigned c;
     if (!p)
         return;
     h = (struct filc_raw_hdr *)p - 1;
+    if (h->map & FILC_RAW_SLAB) {
+        c = (unsigned)(h->map & ~FILC_RAW_SLAB);
+        filc_raw_acquire();
+        *(void **)p = filc_raw_free_list[c];
+        filc_raw_free_list[c] = p;
+        filc_raw_release();
+        return;
+    }
     filc_raw_munmap(h, h->map);
 }
 
 static void *filc_raw_calloc(size_t n, size_t s)
 {
-    size_t total, i;
-    unsigned char *b;
     if (n && s > (size_t)-1 / n)
         return NULL;
-    total = n * s;
-    b = filc_raw_malloc(total);
-    if (!b)
-        return NULL;
-    for (i = 0; i < total; i++)
-        b[i] = 0;
-    return b;
+    return filc_raw_malloc(n * s);
 }
 
 static void *filc_raw_realloc(void *p, size_t n)
 {
     struct filc_raw_hdr *h;
-    unsigned char *a, *b;
-    size_t copy, i;
+    size_t cap;
     void *np;
     if (!p)
         return filc_raw_malloc(n);
     h = (struct filc_raw_hdr *)p - 1;
-    if (n <= h->size) {
+    if (h->map & FILC_RAW_SLAB)
+        cap = filc_raw_class_size((unsigned)(h->map & ~FILC_RAW_SLAB));
+    else
+        cap = h->map - sizeof(*h);
+    if (n && n <= cap) {
+        if (n > h->size)
+            filc_raw_memset((char *)p + h->size, 0, n - h->size);
         h->size = n;
         return p;
     }
     np = filc_raw_malloc(n);
     if (!np)
         return NULL;
-    copy = h->size;
-    a = p;
-    b = np;
-    for (i = 0; i < copy; i++)
-        b[i] = a[i];
+    filc_raw_memcpy(np, p, h->size < n ? h->size : n);
     filc_raw_free(p);
     return np;
 }
@@ -113,12 +207,17 @@ static void *filc_raw_realloc(void *p, size_t n)
 /* Same rule for the byte functions. A libc compiled with -filc
  * defines the public names, and this file is not compiled with
  * -filc, so it must not enter those bodies. */
+/* Unaligned word access for the byte loops below. */
+typedef unsigned long filc_word __attribute__((may_alias, aligned(1)));
+
 static void *filc_raw_memcpy(void *d, const void *s, size_t n)
 {
     unsigned char *dd = d;
     const unsigned char *ss = s;
     size_t i;
-    for (i = 0; i < n; i++)
+    for (i = 0; i + sizeof(filc_word) <= n; i += sizeof(filc_word))
+        *(filc_word *)(dd + i) = *(const filc_word *)(ss + i);
+    for (; i < n; i++)
         dd[i] = ss[i];
     return d;
 }
@@ -131,11 +230,20 @@ static void *filc_raw_memmove(void *d, const void *s, size_t n)
     if (dd == ss || n == 0)
         return d;
     if (dd < ss) {
-        for (i = 0; i < n; i++)
+        for (i = 0; i + sizeof(filc_word) <= n; i += sizeof(filc_word))
+            *(filc_word *)(dd + i) = *(const filc_word *)(ss + i);
+        for (; i < n; i++)
             dd[i] = ss[i];
     } else {
-        for (i = n; i > 0; i--)
-            dd[i - 1] = ss[i - 1];
+        i = n;
+        while (i >= sizeof(filc_word)) {
+            i -= sizeof(filc_word);
+            *(filc_word *)(dd + i) = *(const filc_word *)(ss + i);
+        }
+        while (i > 0) {
+            i--;
+            dd[i] = ss[i];
+        }
     }
     return d;
 }
@@ -143,8 +251,12 @@ static void *filc_raw_memmove(void *d, const void *s, size_t n)
 static void *filc_raw_memset(void *d, int c, size_t n)
 {
     unsigned char *dd = d;
+    unsigned long w = (unsigned char)c;
     size_t i;
-    for (i = 0; i < n; i++)
+    w *= 0x0101010101010101ul;
+    for (i = 0; i + sizeof(filc_word) <= n; i += sizeof(filc_word))
+        *(filc_word *)(dd + i) = w;
+    for (; i < n; i++)
         dd[i] = (unsigned char)c;
     return d;
 }
@@ -199,11 +311,16 @@ typedef struct filc_object {
     uint32_t mark;
 } filc_object;
 
-static filc_object *buckets[FILC_BUCKETS];
+static filc_object *filc_buckets0[FILC_BUCKETS];
+static filc_object **buckets = filc_buckets0;
+static unsigned filc_nbuckets = FILC_BUCKETS;
+static unsigned filc_nobjs;
 static pthread_mutex_t filc_mu;
 static pthread_once_t filc_once = PTHREAD_ONCE_INIT;
 
 static __thread void *call_caps[FILC_MAX_DEPTH][FILC_MAX_PTR_ARGS];
+/* Slots at or above call_n[depth] hold no capability. */
+static __thread int call_n[FILC_MAX_DEPTH];
 static __thread int call_depth;
 static __thread int call_va_idx[FILC_MAX_DEPTH];
 /* 1 after filc_va_cursor: this frame owns the variadic caps.
@@ -260,6 +377,14 @@ static struct sigaction filc_old_stw;
 
 static __thread int filc_lock_depth;
 static __thread sigset_t filc_saved_mask;
+/* Nonzero while this thread is inside the runtime lock or allocator. */
+static __thread volatile int filc_crit;
+static __thread int filc_crit_masked;
+static __thread volatile sig_atomic_t filc_stw_deferred;
+/* Set once a user handler for an asynchronous signal is installed. */
+static volatile int filc_use_mask;
+static sigset_t filc_block_mask;
+static volatile int filc_ready;
 static __thread int filc_is_collector;
 static __thread filc_thr *filc_me;
 
@@ -299,6 +424,14 @@ static int filc_cnt_load(int *p)
     return v;
 }
 
+/* Capability for argument idx of call frame d, or NULL when unset. */
+static void *filc_call_cap(int d, int idx)
+{
+    if (idx >= call_n[d])
+        return NULL;
+    return call_caps[d][idx];
+}
+
 static void filc_snap_tls(filc_thr *t)
 {
     int i, j, depth;
@@ -314,7 +447,7 @@ static void filc_snap_tls(filc_thr *t)
         t->ret_caps[i] = filc_ret_caps[i];
     for (i = 0; i < depth; i++)
         for (j = 0; j < FILC_MAX_PTR_ARGS; j++)
-            t->caps[i][j] = call_caps[i][j];
+            t->caps[i][j] = j < call_n[i] ? call_caps[i][j] : NULL;
 }
 
 /* Record a stack bound inside this frame, then spin. The collector
@@ -335,6 +468,11 @@ static void filc_ack_spin(filc_thr *t)
 static void filc_on_stw(int sig, siginfo_t *info, void *ctx)
 {
     filc_thr *t = filc_me;
+    /* Park after the critical section, once the table is consistent. */
+    if (filc_crit && filc_stop && !filc_is_collector) {
+        filc_stw_deferred = 1;
+        return;
+    }
     if (!filc_stop || filc_is_collector || !t) {
         if (filc_old_stw.sa_flags & SA_SIGINFO) {
             if (filc_old_stw.sa_sigaction)
@@ -679,6 +817,8 @@ typedef char filc_sa_size_ok[(sizeof(struct sigaction) == 152
     && offsetof(struct sigaction, sa_flags) == 136
     && offsetof(struct sigaction, sa_restorer) == 144) ? 1 : -1];
 
+static void filc_note_handler(int sig, unsigned long handler);
+
 int filc_sig_action(int sig, const void *act, void *old)
 {
     struct {
@@ -705,6 +845,8 @@ int filc_sig_action(int sig, const void *act, void *old)
         }
         for (i = 0; i < 4; i++)
             ka.flags |= (unsigned long)u[136 + i] << (8 * i);
+        if (filc_ready)
+            filc_note_handler(sig, ka.handler);
         if ((ka.flags & 0x04000000ul) == 0) {
             ka.flags |= 0x04000000ul;
             ka.restorer = (unsigned long)filc_sig_restore;
@@ -731,48 +873,140 @@ int filc_sig_action(int sig, const void *act, void *old)
     return 0;
 }
 
+/* Fault signals were never blocked by the lock. */
+static int filc_sig_sync(int sig)
+{
+    return sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE
+        || sig == SIGILL || sig == SIGABRT;
+}
+
+static int filc_handler_async(int sig, unsigned long handler)
+{
+    if (handler == (unsigned long)SIG_DFL || handler == (unsigned long)SIG_IGN)
+        return 0;
+    /* SIG_ERR and SIG_HOLD are not handlers. */
+    if (handler == (unsigned long)-1 || handler == 2)
+        return 0;
+    if (handler == (unsigned long)filc_on_stw)
+        return 0;
+    return !filc_sig_sync(sig);
+}
+
 static void filc_init_lock(void)
 {
     pthread_mutexattr_t a;
     struct sigaction sa;
+    int sig;
     pthread_mutexattr_init(&a);
     pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&filc_mu, &a);
     pthread_mutex_init(&filc_thr_mu, &a);
     pthread_mutexattr_destroy(&a);
+    filc_sig_fill(&filc_block_mask);
+    filc_sig_del(&filc_block_mask, SIGSEGV);
+    filc_sig_del(&filc_block_mask, SIGBUS);
+    filc_sig_del(&filc_block_mask, SIGFPE);
+    filc_sig_del(&filc_block_mask, SIGILL);
+    filc_sig_del(&filc_block_mask, SIGABRT);
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = filc_on_stw;
     filc_sig_empty(&sa.sa_mask);
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
     if (filc_sig_action(FILC_STW_SIG, &sa, &filc_old_stw) == 0)
         filc_stw_ok = 1;
+    /* Handlers installed before the runtime started. */
+    for (sig = 1; sig <= 64; sig++) {
+        unsigned long ko[4];
+        unsigned long h;
+        /* 32 and 33 belong to the host thread library. */
+        if (filc_sig_sync(sig) || sig == 32 || sig == 33)
+            continue;
+        if (sig == FILC_STW_SIG && filc_stw_ok)
+            h = (unsigned long)filc_old_stw.sa_handler;
+        else if (filc_syscall(13, sig, 0, (long)ko, 8, 0, 0) < 0)
+            continue;
+        else
+            h = ko[0];
+        if (filc_handler_async(sig, h)) {
+            filc_use_mask = 1;
+            break;
+        }
+    }
     filc_resolve_libc();
+    filc_compiler_barrier();
+    filc_ready = 1;
+}
+
+static void filc_init_once(void)
+{
+    if (!filc_ready)
+        pthread_once(&filc_once, filc_init_lock);
+    filc_compiler_barrier();
+}
+
+/* Enter a region the stop-the-world handler must not interrupt. With
+ * no user handlers this is a flag. Once one is installed, asynchronous
+ * signals are blocked as well, so a handler cannot re-enter. */
+static void filc_crit_enter(void)
+{
+    if (filc_crit) {
+        filc_crit++;
+        return;
+    }
+    filc_init_once();
+    filc_crit = 1;
+    filc_compiler_barrier();
+    if (filc_use_mask) {
+        pthread_sigmask(SIG_BLOCK, &filc_block_mask, &filc_saved_mask);
+        filc_crit_masked = 1;
+    }
+}
+
+static void filc_crit_leave(void)
+{
+    if (filc_crit > 1) {
+        filc_crit--;
+        return;
+    }
+    if (filc_crit_masked) {
+        filc_crit_masked = 0;
+        pthread_sigmask(SIG_SETMASK, &filc_saved_mask, NULL);
+    }
+    filc_compiler_barrier();
+    filc_crit = 0;
+    filc_compiler_barrier();
+    if (filc_stw_deferred) {
+        filc_stw_deferred = 0;
+        if (filc_stop && !filc_is_collector && filc_me)
+            filc_ack_spin(filc_me);
+    }
+}
+
+/* After taking a lock, adopt masking if it was switched on meanwhile. */
+static void filc_crit_recheck(void)
+{
+    if (filc_use_mask && !filc_crit_masked) {
+        pthread_sigmask(SIG_BLOCK, &filc_block_mask, &filc_saved_mask);
+        filc_crit_masked = 1;
+    }
 }
 
 static void filc_lock(void)
 {
-    pthread_once(&filc_once, filc_init_lock);
     if (filc_lock_depth > 0) {
         pthread_mutex_lock(&filc_mu);
         filc_lock_depth++;
         return;
     }
-    {
-        sigset_t block;
-        filc_sig_fill(&block);
-        filc_sig_del(&block, SIGSEGV);
-        filc_sig_del(&block, SIGBUS);
-        filc_sig_del(&block, SIGFPE);
-        filc_sig_del(&block, SIGILL);
-        filc_sig_del(&block, SIGABRT);
-        pthread_sigmask(SIG_BLOCK, &block, &filc_saved_mask);
-    }
-    filc_cnt_add(&filc_entering, 1);
-    if (!filc_me)
+    filc_crit_enter();
+    if (!filc_me) {
+        filc_cnt_add(&filc_entering, 1);
         filc_publish_self();
-    filc_cnt_add(&filc_entering, -1);
+        filc_cnt_add(&filc_entering, -1);
+    }
     for (;;) {
         if (filc_stop && !filc_is_collector) {
+            filc_stw_deferred = 0;
             filc_ack_spin(filc_me);
             continue;
         }
@@ -783,6 +1017,7 @@ static void filc_lock(void)
         }
         break;
     }
+    filc_crit_recheck();
     filc_lock_depth = 1;
 }
 
@@ -793,7 +1028,39 @@ static void filc_unlock(void)
     filc_lock_depth--;
     pthread_mutex_unlock(&filc_mu);
     if (filc_lock_depth == 0)
-        pthread_sigmask(SIG_SETMASK, &filc_saved_mask, NULL);
+        filc_crit_leave();
+}
+
+/* Taking both locks after raising the flag waits out any thread still
+ * in an unmasked section. */
+static void filc_enable_mask(void)
+{
+    filc_init_once();
+    filc_use_mask = 1;
+    filc_compiler_barrier();
+    filc_lock();
+    filc_raw_acquire();
+    filc_raw_release();
+    filc_unlock();
+}
+
+/* Called before a user handler is installed. */
+static void filc_note_handler(int sig, unsigned long handler)
+{
+    if (filc_handler_async(sig, handler))
+        filc_enable_mask();
+}
+
+void filc_note_signal(int sig, void *handler)
+{
+    filc_note_handler(sig, (unsigned long)handler);
+}
+
+/* Nonzero once the lock blocks asynchronous signals. */
+int filc_lock_masking(void)
+{
+    filc_init_once();
+    return filc_use_mask;
 }
 
 static void filc_err_write(const char *s, unsigned long n)
@@ -860,9 +1127,8 @@ void filc_unchecked(const char *name)
 static unsigned filc_hash(void *p)
 {
     uintptr_t x = (uintptr_t)p >> 3;
-    x ^= x >> 16;
-    x *= (uintptr_t)0x9E3779B1u;
-    return (unsigned)x & (FILC_BUCKETS - 1);
+    x *= (uintptr_t)0x9E3779B97F4A7C15ull;
+    return (unsigned)(x >> 32) & (filc_nbuckets - 1);
 }
 
 static filc_object *filc_lookup(void *payload)
@@ -874,9 +1140,39 @@ static filc_object *filc_lookup(void *payload)
     return NULL;
 }
 
+/* Double the table. On failure the old table stays in use. */
+static void filc_grow_table(void)
+{
+    unsigned n = filc_nbuckets * 2;
+    unsigned b, h;
+    filc_object **old = buckets;
+    filc_object **nt;
+    filc_object *o, *next;
+    if (n <= filc_nbuckets || n > (1u << 30))
+        return;
+    nt = (filc_object **)calloc(n, sizeof(*nt));
+    if (!nt)
+        return;
+    buckets = nt;
+    filc_nbuckets = n;
+    for (b = 0; b < n / 2; b++) {
+        for (o = old[b]; o; o = next) {
+            next = o->next;
+            h = filc_hash(o->payload);
+            o->next = nt[h];
+            nt[h] = o;
+        }
+    }
+    if (old != filc_buckets0)
+        free(old);
+}
+
 static void filc_insert(filc_object *o)
 {
-    unsigned h = filc_hash(o->payload);
+    unsigned h;
+    if (++filc_nobjs > filc_nbuckets)
+        filc_grow_table();
+    h = filc_hash(o->payload);
     o->next = buckets[h];
     buckets[h] = o;
 }
@@ -940,7 +1236,8 @@ static size_t filc_aux_index(filc_object *o, void *addr)
 void *filc_cover(void *payload, size_t size, unsigned flags)
 {
     filc_object *o;
-    filc_apply_inits();
+    if (!filc_inits_done)
+        filc_apply_inits();
     if (!payload)
         return NULL;
     filc_lock();
@@ -998,6 +1295,7 @@ void filc_uncover(void *lower)
         if (o->flags & FILC_HEAP)
             break;
         *pp = o->next;
+        filc_nobjs--;
         free(o->aux);
         free(o);
         break;
@@ -1195,6 +1493,7 @@ static void *filc_alloc_heap_at(size_t size, size_t align, int zero)
     o->payload = payload;
     o->next = NULL;
     o->alloc_size = size;
+    o->mark = 0;
     filc_lock();
     filc_heap_bytes += size;
     filc_insert(o);
@@ -1293,6 +1592,31 @@ void filc_free(void *lower, void *ptr)
     o->flags |= FILC_FREE;
     o->size = 0;
     filc_unlock();
+}
+
+/* Hosted builds replace this with glibc free in filc_ioglue.o. */
+__attribute__((weak))
+void filc_host_free(void *p)
+{
+    (void)p;
+}
+
+/* Release a buffer that a libc call allocated. A -filc libc returns a
+ * filc heap object; host libc returns its own. Neither is a raw block. */
+static void filc_libc_free(void *p)
+{
+    filc_object *o;
+    int ours;
+    if (!p)
+        return;
+    filc_lock();
+    o = filc_lookup(p);
+    ours = o && (o->flags & FILC_HEAP);
+    filc_unlock();
+    if (ours)
+        filc_free(p, p);
+    else
+        filc_host_free(p);
 }
 
 void *filc_realloc(void *lower, void *ptr, size_t size)

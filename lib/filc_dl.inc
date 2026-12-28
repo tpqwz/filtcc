@@ -294,12 +294,39 @@ void *filc_dlmopen(Lmid_t lmid, void *lower, const char *file, int flags)
     return filc_dl_opened(dlmopen(lmid, file, flags));
 }
 
+static int filc_dl_same(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+/* A signal installer found by name bypasses the link-time wrappers, so
+ * mask signals in the lock from here on. */
+static void filc_dl_note_installer(const char *name)
+{
+    static const char *const names[] = {
+        "signal", "ssignal", "bsd_signal", "sysv_signal", "__sysv_signal",
+        "sigset", "sigaction", "__sigaction", "sigvec"
+    };
+    unsigned i;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        if (filc_dl_same(name, names[i])) {
+            filc_enable_mask();
+            return;
+        }
+    }
+}
+
 void *filc_dlsym(void *hl, void *handle, void *nl, const char *name)
 {
     void *p;
     if (handle != RTLD_DEFAULT && handle != RTLD_NEXT)
         filc_dl_handle(hl, handle);
     filc_strlen(nl, name);
+    filc_dl_note_installer(name);
     p = dlsym(handle, name);
     filc_publish_sym(p);
     return p;
@@ -313,6 +340,7 @@ void *filc_dlvsym(void *hl, void *handle, void *nl, const char *name,
         filc_dl_handle(hl, handle);
     filc_strlen(nl, name);
     filc_strlen(vl, version);
+    filc_dl_note_installer(name);
     p = dlvsym(handle, name, version);
     filc_publish_sym(p);
     return p;

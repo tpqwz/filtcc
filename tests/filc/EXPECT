@@ -3826,3 +3826,42 @@ mcp_cap nostd ok
 
 case_decl host ok
 case_decl nostd ok
+
+rt_alloc_many host ok
+rt_alloc_many nostd ok
+
+rt_alloc_oob host abort
+rt_alloc_oob nostd abort
+
+rt_bytes host ok
+rt_bytes nostd ok
+
+rt_call_stale host abort
+rt_call_stale nostd abort
+
+rt_libc_free host ok
+rt_libc_free nostd ok
+
+rt_mask_dlsym host ok
+rt_mask_dlsym nostd skip:freestanding-dlsym-has-no-libc-symbols
+
+rt_mask_indirect host ok
+rt_mask_indirect nostd ok
+
+rt_mask_sigaction host ok
+rt_mask_sigaction nostd ok
+
+rt_mask_signal host ok
+rt_mask_signal nostd skip:freestanding-lock-does-not-block-signals
+
+rt_mask_sysv host ok
+rt_mask_sysv nostd skip:freestanding-libc-has-no-sigset
+
+rt_mt_churn host ok
+rt_mt_churn nostd skip:freestanding-threads-are-not-stopped-by-the-collector
+
+rt_track_deep host ok
+rt_track_deep nostd ok
+
+rt_track_goto_drop host abort
+rt_track_goto_drop nostd abort
