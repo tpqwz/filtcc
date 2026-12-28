@@ -344,6 +344,7 @@ static int filc_nthreads;
  * every outermost lock updates it, and a lost decrement leaves stop-the-
  * world waiting forever. */
 static int filc_entering;
+/* Zero, or the generation of the collection that is stopping threads. */
 static volatile sig_atomic_t filc_stop;
 static volatile sig_atomic_t filc_stw_ok;
 static int filc_inits_done;
@@ -427,14 +428,23 @@ static void filc_snap_tls(filc_thr *t)
 static void filc_ack_spin(filc_thr *t)
 {
     volatile char marker;
+    sig_atomic_t gen;
+    unsigned spins = 0;
     filc_snap_tls(t);
     t->nregs = 0;
     t->sp = (uintptr_t)&marker;
     filc_compiler_barrier();
-    t->ack = 1;
-    while (filc_stop)
-        ;
-    t->ack = 0;
+    /* Acknowledge whichever collection is current. A thread that is
+     * still here from the previous one must answer the next as well. */
+    while ((gen = filc_stop) != 0) {
+        if (t->ack != gen)
+            t->ack = gen;
+        if (++spins == 1024) {
+            spins = 0;
+            filc_syscall(24, 0, 0, 0, 0, 0, 0);
+        }
+        __asm__ __volatile__("pause");
+    }
 }
 
 static void filc_on_stw(int sig, siginfo_t *info, void *ctx)
@@ -489,21 +499,43 @@ static int filc_host_cas(volatile int *p, int old, int newv)
     return ok;
 }
 
-static int filc_host_tid(void)
+static volatile int filc_host_next_id;
+static __thread int filc_host_my_id;
+
+/* A nonzero owner id for this thread, assigned once. Asking the kernel
+ * for the thread id on every lock costs a system call. */
+static int filc_host_new_id(void)
 {
-    return (int)filc_syscall(186, 0, 0, 0, 0, 0, 0);
+    int cur, id;
+    for (;;) {
+        cur = filc_host_next_id;
+        id = cur + 1;
+        if (id <= 0)
+            id = 1;
+        if (filc_host_cas(&filc_host_next_id, cur, id))
+            break;
+    }
+    /* A signal handler may have assigned this thread an id meanwhile. */
+    if (!filc_host_my_id)
+        filc_host_my_id = id;
+    return filc_host_my_id;
 }
 
+#define filc_host_tid() (filc_host_my_id ? filc_host_my_id : filc_host_new_id())
+
+/* Layout: owner id, recursion depth, number of waiting threads. */
 __attribute__((weak))
 int filc_host_pthread_mutex_lock(pthread_mutex_t *m)
 {
     volatile int *owner;
     int *depth;
+    int *waiters;
     int tid;
     if (!m)
         return 22;
     owner = (volatile int *)m;
     depth = (int *)m + 1;
+    waiters = (int *)m + 2;
     tid = filc_host_tid();
     for (;;) {
         int cur = *owner;
@@ -511,11 +543,16 @@ int filc_host_pthread_mutex_lock(pthread_mutex_t *m)
             (*depth)++;
             return 0;
         }
-        if (cur == 0 && filc_host_cas(owner, 0, tid)) {
-            *depth = 1;
-            return 0;
+        if (cur == 0) {
+            if (filc_host_cas(owner, 0, tid)) {
+                *depth = 1;
+                return 0;
+            }
+            continue;
         }
+        filc_cnt_add(waiters, 1);
         filc_syscall(202, (long)owner, 0, cur, 0, 0, 0);
+        filc_cnt_add(waiters, -1);
     }
 }
 
@@ -524,6 +561,7 @@ int filc_host_pthread_mutex_unlock(pthread_mutex_t *m)
 {
     volatile int *owner;
     int *depth;
+    int zero = 0;
     if (!m)
         return 22;
     owner = (volatile int *)m;
@@ -535,9 +573,11 @@ int filc_host_pthread_mutex_unlock(pthread_mutex_t *m)
         return 0;
     }
     *depth = 0;
-    __asm__ __volatile__("" : : : "memory");
-    *owner = 0;
-    filc_syscall(202, (long)owner, 1, 1, 0, 0, 0);
+    /* The exchange orders this release before the waiter check. */
+    __asm__ __volatile__("xchgl %0, %1" : "+r"(zero), "+m"(*owner)
+        : : "memory");
+    if (*((volatile int *)m + 2))
+        filc_syscall(202, (long)owner, 1, 1, 0, 0, 0);
     return 0;
 }
 
@@ -585,6 +625,7 @@ int filc_host_pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *
         return 22;
     *(volatile int *)m = 0;
     *((int *)m + 1) = 0;
+    *((int *)m + 2) = 0;
     return 0;
 }
 

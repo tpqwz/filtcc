@@ -3865,3 +3865,6 @@ rt_track_deep nostd ok
 
 rt_track_goto_drop host abort
 rt_track_goto_drop nostd abort
+
+rt_mt_alloc host ok
+rt_mt_alloc nostd ok

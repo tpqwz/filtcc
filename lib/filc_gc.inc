@@ -317,6 +317,8 @@ static void filc_gc_finish_roots(int all_threads)
     filc_nsorted = 0;
 }
 
+static sig_atomic_t filc_stw_gen;
+
 static int filc_others_acked(void)
 {
     filc_thr *t;
@@ -328,7 +330,7 @@ static int filc_others_acked(void)
         n++;
         if (t == filc_me)
             continue;
-        if (!t->ack) {
+        if (t->ack != filc_stw_gen) {
             pthread_mutex_unlock(&filc_thr_mu);
             return 0;
         }
@@ -345,7 +347,7 @@ static void filc_stw_kick(void)
     filc_thr *t;
     pthread_mutex_lock(&filc_thr_mu);
     for (t = filc_threads; t; t = t->next) {
-        if (t == filc_me || t->ack)
+        if (t == filc_me || t->ack == filc_stw_gen)
             continue;
         pthread_kill(t->id, FILC_STW_SIG);
     }
@@ -361,12 +363,17 @@ static int filc_stw(void)
     if (!filc_stw_ok)
         return 0;
     filc_is_collector = 1;
-    pthread_mutex_lock(&filc_thr_mu);
-    for (t = filc_threads; t; t = t->next)
-        t->ack = 0;
-    pthread_mutex_unlock(&filc_thr_mu);
+    if (filc_stw_gen == 0x7fffffff) {
+        /* Wrapped. Forget old answers so none matches again. */
+        filc_stw_gen = 0;
+        pthread_mutex_lock(&filc_thr_mu);
+        for (t = filc_threads; t; t = t->next)
+            t->ack = 0;
+        pthread_mutex_unlock(&filc_thr_mu);
+    }
+    filc_stw_gen++;
     filc_compiler_barrier();
-    filc_stop = 1;
+    filc_stop = filc_stw_gen;
     filc_compiler_barrier();
     for (spins = 0; spins < 100000000; spins++) {
         int n;
