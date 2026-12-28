@@ -38,6 +38,7 @@ extern void filc_jmp_save(void *env);
 extern void filc_jmp_restore(void *env);
 extern void filc_sig_restore(void);
 extern int filc_sig_action(int sig, const void *act, void *old);
+extern void filc_note_signal(int sig, void *handler);
 extern void filc_prog_copy(char *dst, int n);
 
 struct filc_tm {
@@ -2838,6 +2839,7 @@ filc_sigh signal(int sig, filc_sigh handler)
     } act, old;
     long r;
 
+    filc_note_signal(sig, (void *)handler);
     act.fn = handler;
     act.flags = 0x04000000ul | 0x10000000ul;
     act.restorer = filc_sig_restore;

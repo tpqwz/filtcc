@@ -1,12 +1,19 @@
 /* filc_ioglue.c - hosted -filc calls glibc for the runtime's own
- * open, read, close, and lseek. -filc -nostdlib uses the weak bodies
+ * open, read, close, and lseek, and for freeing buffers glibc
+ * allocated. -filc -nostdlib uses the weak bodies
  * in filc_rt.c. The checked names live in filc_libc.c.
  *
  * Copyright (c) 2026 TPQWZ
  * LGPL-2.1-or-later, same as the rest of Fil-TCC.
  */
 #include <fcntl.h>
+#include <stdlib.h>
 #include <unistd.h>
+
+void filc_host_free(void *p)
+{
+    free(p);
+}
 
 int filc_host_open(const char *path, int flags)
 {

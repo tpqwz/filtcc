@@ -44,7 +44,7 @@ static filc_object *filc_object_at(void *p)
 
     if (!p)
         return NULL;
-    for (b = 0; b < FILC_BUCKETS; b++) {
+    for (b = 0; b < filc_nbuckets; b++) {
         for (o = buckets[b]; o; o = o->next) {
             uintptr_t lo;
             if (o->flags & FILC_FREE)

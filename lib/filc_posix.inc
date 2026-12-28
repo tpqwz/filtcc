@@ -627,6 +627,7 @@ int filc_sigaction(int sig, void *al, const struct sigaction *act, void *ol,
     if (act) {
         filc_check(al, (void *)act, sizeof(*act), 0);
         filc_sigact_check(al, (struct sigaction *)act);
+        filc_note_handler(sig, (unsigned long)act->sa_handler);
     }
     if (old)
         filc_check(ol, old, sizeof(*old), 1);
@@ -784,7 +785,7 @@ ssize_t filc_getdelim(void *pl, char **lineptr, void *nl, size_t *n,
     r = getdelim(&fresh, &fn, delim, stream);
     /* EOF or error leaves an existing caller buffer alone. */
     if (r < 0 && old) {
-        free(fresh);
+        filc_libc_free(fresh);
         return -1;
     }
     if (r >= 0) {
@@ -793,27 +794,27 @@ ssize_t filc_getdelim(void *pl, char **lineptr, void *nl, size_t *n,
         need = (size_t)r + 1;
         if (old && oldn >= need) {
             memcpy(old, fresh, need);
-            free(fresh);
+            filc_libc_free(fresh);
             return r;
         }
     } else if (!fresh || fn == 0) {
-        free(fresh);
+        filc_libc_free(fresh);
         return r;
     }
     /* A new object. On success fn is glibc's allocation, at least the
      * line and its NUL. On EOF with a null pointer, glibc still
      * allocates and we publish that buffer. */
     if (old && !filc_heap_base(old_cap, old)) {
-        free(fresh);
+        filc_libc_free(fresh);
         filc_panic("out of bounds");
     }
     copy = filc_malloc(fn);
     if (!copy) {
-        free(fresh);
+        filc_libc_free(fresh);
         return -1;
     }
     memcpy(copy, fresh, fn);
-    free(fresh);
+    filc_libc_free(fresh);
     if (old)
         filc_free(old_cap, old);
     filc_store_ptr(pl, lineptr, copy, (uintptr_t)copy);
@@ -868,12 +869,12 @@ char *filc_getcwd(void *lower, char *buf, size_t size)
         n = size ? size : strlen(r) + 1;
         d = filc_malloc(n);
         if (!d) {
-            free(r);
+            filc_libc_free(r);
             filc_ret_cap = NULL;
             return NULL;
         }
         memcpy(d, r, n);
-        free(r);
+        filc_libc_free(r);
         filc_ret_cap = d;
         return d;
     }
@@ -901,12 +902,12 @@ char *filc_realpath(void *pl, const char *path, void *bl, char *buf)
         n = strlen(r) + 1;
         d = filc_malloc(n);
         if (!d) {
-            free(r);
+            filc_libc_free(r);
             filc_ret_cap = NULL;
             return NULL;
         }
         memcpy(d, r, n);
-        free(r);
+        filc_libc_free(r);
         filc_ret_cap = d;
         return d;
     }
@@ -930,12 +931,12 @@ char *filc_canonicalize_file_name(void *pl, const char *path)
     n = strlen(r) + 1;
     d = filc_malloc(n);
     if (!d) {
-        free(r);
+        filc_libc_free(r);
         filc_ret_cap = NULL;
         return NULL;
     }
     memcpy(d, r, n);
-    free(r);
+    filc_libc_free(r);
     filc_ret_cap = d;
     return d;
 }
