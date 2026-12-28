@@ -17,6 +17,18 @@ What the freestanding libc covers is in
 [`docs/freestanding-libc.md`](docs/freestanding-libc.md).
 What `-filc` checks is in [`docs/filc-checks.md`](docs/filc-checks.md).
 
+SQLite 3.55.0 linked with `-filc -nostdlib` on this libc.
+`--version` and a `hello-filc` query succeeded. The 18 names
+added for that link are `__assert_fail`, `fchmod`, `fcntl64`,
+`fopen64`, `fstat64`, `ftruncate64`, `getpwuid`, `ioctl`,
+`lstat64`, `mmap64`, `open64`, `pread64`,
+`pthread_mutex_destroy`, `pthread_mutex_trylock`, `pwrite64`,
+`readdir64`, `stat64`, and `utimes`.
+
+On main `88058ddb`, the three-stage `-filc` self-host produced
+`s5/tcc`. That compiler compiled a `-filc` program that exited 42.
+The method is in [`RESTORE.md`](RESTORE.md).
+
 ## Version
 
 | | |
