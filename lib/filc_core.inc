@@ -325,6 +325,10 @@ static __thread int filc_ret_n;
 typedef struct filc_thr {
     struct filc_thr *next;
     pthread_t id;
+    /* Kernel ids, used to notice a thread that ended without running
+     * its exit hook. Zero when unknown. */
+    int pid;
+    int tid;
     void *stack_lo;
     void *stack_hi;
     volatile sig_atomic_t ack;
@@ -340,6 +344,9 @@ typedef struct filc_thr {
 
 static filc_thr *volatile filc_threads;
 static int filc_nthreads;
+/* Counts publications. Unlike filc_nthreads it changes even when one
+ * thread leaves and another arrives. */
+static int filc_thr_seq;
 /* Threads bump this around first-time publication. It must be atomic:
  * every outermost lock updates it, and a lost decrement leaves stop-the-
  * world waiting forever. */
@@ -710,6 +717,20 @@ int filc_host_pthread_kill(pthread_t thread, int sig)
     return 0;
 }
 
+__attribute__((weak))
+int filc_host_pthread_exit_init(void (*fn)(void *))
+{
+    (void)fn;
+    return -1;
+}
+
+__attribute__((weak))
+int filc_host_pthread_exit_arm(void *arg)
+{
+    (void)arg;
+    return -1;
+}
+
 #define pthread_mutex_lock filc_host_pthread_mutex_lock
 #define pthread_mutex_unlock filc_host_pthread_mutex_unlock
 #define pthread_mutex_init filc_host_pthread_mutex_init
@@ -777,6 +798,11 @@ static void filc_publish_self(void)
         pthread_attr_destroy(&attr);
         t->stack_lo = base;
         t->stack_hi = (char *)base + size;
+        t->pid = (int)filc_syscall(39, 0, 0, 0, 0, 0, 0);
+        t->tid = (int)filc_syscall(186, 0, 0, 0, 0, 0, 0);
+        /* A later destructor of the program can publish this thread
+         * again. Arming again lets the hook run once more. */
+        filc_host_pthread_exit_arm(t);
     }
     /* Publish under filc_thr_mu so two threads cannot drop a list node.
      * filc_entering stays nonzero across this, and stop-the-world will
@@ -785,6 +811,7 @@ static void filc_publish_self(void)
     t->next = filc_threads;
     filc_threads = t;
     filc_cnt_add(&filc_nthreads, 1);
+    filc_cnt_add(&filc_thr_seq, 1);
     pthread_mutex_unlock(&filc_thr_mu);
     filc_me = t;
 }
@@ -831,6 +858,7 @@ typedef char filc_sa_size_ok[(sizeof(struct sigaction) == 152
     && offsetof(struct sigaction, sa_restorer) == 144) ? 1 : -1];
 
 static void filc_note_handler(int sig, unsigned long handler);
+static void filc_thread_exit(void *arg);
 
 int filc_sig_action(int sig, const void *act, void *old)
 {
@@ -945,6 +973,7 @@ static void filc_init_lock(void)
             break;
         }
     }
+    filc_host_pthread_exit_init(filc_thread_exit);
     filc_resolve_libc();
     filc_compiler_barrier();
     filc_ready = 1;

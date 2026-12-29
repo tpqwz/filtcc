@@ -34,6 +34,9 @@ checked calls. Under `-filc -nostdlib` they use the freestanding
 bodies. `vfork` does not push a call frame: the parent stays inside
 the syscall until the child exits. Hosted `-filc` still calls the host
 libc for those names. Threads stay ordinary libc: the collector stops them, and
-`tests/filc/gc_pause.c` and `gc_mt.c` use them. Any other library you
+`tests/filc/gc_pause.c` and `gc_mt.c` use them. A thread that returns,
+calls `pthread_exit`, or is cancelled leaves the collector's list, and
+the collector drops any thread the kernel reports as gone
+(`tests/filc/rt_mt_exit.c`). Any other library you
 did not compile with `-filc` stays unchecked. An unchecked callee does
 not publish a capability for a pointer it returns.

@@ -2,7 +2,6 @@
 #include <stdlib.h>
 
 static int bad[4];
-static volatile int done[4];
 
 static void *worker(void *arg)
 {
@@ -14,7 +13,7 @@ static void *worker(void *arg)
         int **q = malloc(sizeof(int *));
         if (!p || !q) {
             *slot = 1;
-            break;
+            return 0;
         }
         p[0] = local;
         p[7] = local + 1;
@@ -24,10 +23,6 @@ static void *worker(void *arg)
         free(q);
         free(p);
     }
-    done[slot - bad] = 1;
-    /* Stay alive until every worker is finished. */
-    while (!(done[0] && done[1] && done[2] && done[3]))
-        ;
     return 0;
 }
 

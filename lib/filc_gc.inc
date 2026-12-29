@@ -319,6 +319,58 @@ static void filc_gc_finish_roots(int all_threads)
 
 static sig_atomic_t filc_stw_gen;
 
+/* Caller holds filc_thr_mu. */
+static void filc_thr_unlink(filc_thr *t)
+{
+    filc_thr *prev = NULL;
+    filc_thr *p;
+    for (p = filc_threads; p && p != t; p = p->next)
+        prev = p;
+    if (!p)
+        return;
+    if (prev)
+        prev->next = t->next;
+    else
+        filc_threads = t->next;
+    filc_cnt_add(&filc_nthreads, -1);
+}
+
+/* Runs on the exiting thread. Taking filc_mu waits out a collection,
+ * which walks the list without filc_thr_mu. */
+static void filc_thread_exit(void *arg)
+{
+    filc_thr *t = filc_me;
+    (void)arg;
+    if (!t)
+        return;
+    filc_lock();
+    filc_drop_thread_state(t);
+    filc_me = NULL;
+    filc_compiler_barrier();
+    pthread_mutex_lock(&filc_thr_mu);
+    filc_thr_unlink(t);
+    pthread_mutex_unlock(&filc_thr_mu);
+    free(t);
+    filc_unlock();
+}
+
+/* Send sig (0 only probes) to t. Returns 0 when the kernel says the
+ * thread is gone. Entries from before a fork keep the old path. */
+static int filc_thr_signal(filc_thr *t, int pid, int sig)
+{
+    long r;
+    if (t->tid > 0 && t->pid == pid) {
+        r = filc_syscall(234, pid, t->tid, sig, 0, 0, 0);
+        if (r == -3)
+            return 0;
+        if (r == 0)
+            return 1;
+    }
+    if (sig)
+        pthread_kill(t->id, sig);
+    return 1;
+}
+
 static int filc_others_acked(void)
 {
     filc_thr *t;
@@ -340,16 +392,22 @@ static int filc_others_acked(void)
 }
 
 /* One realtime signal per other thread. Queued signals pile up, so this
- * runs only when the thread count changes. Threads already inside the
- * lock notice filc_stop without the signal. */
-static void filc_stw_kick(void)
+ * runs only when a thread has been published. Threads already inside
+ * the lock notice filc_stop without the signal. With sig 0 this only
+ * forgets threads that ended without their exit hook. */
+static void filc_stw_kick(int sig)
 {
-    filc_thr *t;
+    filc_thr *t, *next;
+    int pid = (int)filc_syscall(39, 0, 0, 0, 0, 0, 0);
     pthread_mutex_lock(&filc_thr_mu);
-    for (t = filc_threads; t; t = t->next) {
+    for (t = filc_threads; t; t = next) {
+        next = t->next;
         if (t == filc_me || t->ack == filc_stw_gen)
             continue;
-        pthread_kill(t->id, FILC_STW_SIG);
+        if (!filc_thr_signal(t, pid, sig)) {
+            filc_thr_unlink(t);
+            free(t);
+        }
     }
     pthread_mutex_unlock(&filc_thr_mu);
 }
@@ -385,10 +443,13 @@ static int filc_stw(void)
                 filc_cnt_load(&filc_entering) == 0)
                 return 1;
         }
-        n = filc_cnt_load(&filc_nthreads);
+        n = filc_cnt_load(&filc_thr_seq);
         if (n != seen) {
-            filc_stw_kick();
+            filc_stw_kick(FILC_STW_SIG);
             seen = n;
+        } else if ((spins & 0x3fff) == 0x3fff) {
+            /* The signal may have reached a thread that was ending. */
+            filc_stw_kick(0);
         }
     }
     filc_stop = 0;
