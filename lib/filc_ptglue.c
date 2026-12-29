@@ -74,3 +74,23 @@ int filc_host_pthread_kill(pthread_t thread, int sig)
 {
     return pthread_kill(thread, sig);
 }
+
+static pthread_key_t filc_exit_key;
+static int filc_exit_key_ok;
+
+/* The destructor runs when a thread returns, calls pthread_exit, or is
+ * cancelled, including threads the host created on its own. */
+int filc_host_pthread_exit_init(void (*fn)(void *))
+{
+    if (pthread_key_create(&filc_exit_key, fn) != 0)
+        return -1;
+    filc_exit_key_ok = 1;
+    return 0;
+}
+
+int filc_host_pthread_exit_arm(void *arg)
+{
+    if (!filc_exit_key_ok)
+        return -1;
+    return pthread_setspecific(filc_exit_key, arg);
+}

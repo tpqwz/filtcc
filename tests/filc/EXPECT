@@ -3868,3 +3868,6 @@ rt_track_goto_drop nostd abort
 
 rt_mt_alloc host ok
 rt_mt_alloc nostd ok
+
+rt_mt_exit host ok
+rt_mt_exit nostd skip:freestanding-threads-are-not-stopped-by-the-collector

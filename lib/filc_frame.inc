@@ -294,6 +294,35 @@ void filc_untrack_to(void *mark)
     filc_clamp_lab_marks();
 }
 
+/* pthread_exit and cancellation skip the epilogues that drop stack
+ * objects. A later thread can reuse those addresses. */
+static void filc_drop_thread_state(filc_thr *t)
+{
+    int i;
+    for (i = 0; i < track_n; i++) {
+        void *lower = track_stk[i];
+        filc_object *o;
+        if (lower < t->stack_lo || lower >= t->stack_hi)
+            continue;
+        o = filc_lookup(lower);
+        if (o && !(o->flags & (FILC_HEAP | FILC_FUNC)))
+            filc_uncover(lower);
+    }
+    free(track_stk);
+    free(track_set);
+    free(filc_labs);
+    free(filc_va_binds);
+    track_stk = NULL;
+    track_set = NULL;
+    filc_labs = NULL;
+    filc_va_binds = NULL;
+    track_n = track_cap = 0;
+    track_set_n = 0;
+    track_low = 0;
+    filc_nlabs = filc_labcap = 0;
+    filc_va_nbinds = filc_va_bindcap = 0;
+}
+
 static char *filc_argv0;
 
 /* Basename of argv[0], for err and getopt diagnostics. The caller
