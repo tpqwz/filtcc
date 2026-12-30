@@ -377,6 +377,7 @@
      DEF(TOK_filc_unchecked, "filc_unchecked")
      DEF(TOK_filc_check_func, "filc_check_func")
      DEF(TOK_filc_load_cap, "filc_load_cap")
+     DEF(TOK_filc_load_ptr, "filc_load_ptr")
      DEF(TOK_filc_store_cap, "filc_store_cap")
      DEF(TOK_filc_malloc, "filc_malloc")
      DEF(TOK_filc_calloc, "filc_calloc")

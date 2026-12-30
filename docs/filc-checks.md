@@ -40,3 +40,12 @@ the collector drops any thread the kernel reports as gone
 (`tests/filc/rt_mt_exit.c`). Any other library you
 did not compile with `-filc` stays unchecked. An unchecked callee does
 not publish a capability for a pointer it returns.
+
+The compiler omits `filc_check` when the access is a direct reference
+to a local or a registered global and the range lies inside that
+object. A write to a read-only object is still checked.
+`filc_store_ptr` checks a pointer store itself. A pointer load that
+was not proven uses `filc_load_ptr`, which checks the slot and returns
+its capability. Integer and floating locals are registered when their
+address is taken. `filc_untrack_below` runs at labels only when the
+function can move the stack pointer.

@@ -3871,3 +3871,42 @@ rt_mt_alloc nostd ok
 
 rt_mt_exit host ok
 rt_mt_exit nostd skip:freestanding-threads-are-not-stopped-by-the-collector
+
+vla_back host ok
+vla_back nostd ok
+
+case_outer host ok
+case_outer nostd ok
+
+lconst_wr host abort
+lconst_wr nostd abort
+
+lazy_addr host ok
+lazy_addr nostd ok
+
+lazy_clean host ok
+lazy_clean nostd ok
+
+lazy_cond host ok
+lazy_cond nostd ok
+
+field_ok host ok
+field_ok nostd ok
+
+ptr_comb host ok
+ptr_comb nostd ok
+
+ptr_comb_oob host abort
+ptr_comb_oob nostd abort
+
+alloca_lab host ok
+alloca_lab nostd skip:freestanding-link-is-missing-a-needed-symbol
+
+lazy_wide host ok
+lazy_wide nostd ok
+
+lazy_wide_addr host ok
+lazy_wide_addr nostd ok
+
+long_oob host abort
+long_oob nostd abort

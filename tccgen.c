@@ -97,6 +97,8 @@ static struct switch_t {
     int nocode_wanted;
     int *bsym;
     struct scope *scope;
+    Sym *lstk; /* local_stack at switch entry; case recovery stops here
+                  for locals declared before this switch */
     struct switch_t *prev;
     SValue sv;
 } *cur_switch; /* current switch */
@@ -1218,6 +1220,12 @@ static int filc_alloca_size_slot;
 static int filc_scan_adopt_pending;
 /* Set when a direct asprintf must copy the glibc buffer after it returns. */
 static int filc_asprintf_pending;
+/* Labels emitted before the function is known to change the stack pointer
+ * skip filc_untrack_below. The jumps are patched at function end if a VLA,
+ * alloca, or computed goto shows up later. */
+static int filc_need_untrack;
+static int *filc_ujmp, *filc_uafter;
+static int nb_filc_ujmp, nb_filc_ujmp_alloc;
 
 #ifdef TCC_TARGET_X86_64
 ST_FUNC int gfunc_arg_inreg(CType *ty, int *ireg, int *sreg);
@@ -1570,8 +1578,9 @@ static void filc_emit_check(int write)
 }
 
 /* Load the capability of the pointer lvalue in vtop into a fresh temp.
- * Leaves vtop as it was. */
-static int filc_capture_load_cap(void)
+ * Leaves vtop as it was. `checked` uses filc_load_ptr, which also
+ * bounds-checks the slot. */
+static int filc_capture_load_cap_ex(int checked)
 {
     int slot = filc_raw_slot();
     int k = vtop->filc_kind;
@@ -1580,24 +1589,29 @@ static int filc_capture_load_cap(void)
     filc_materialize_addr();
     filc_push_saved(s, k);
     vswap();
-    vpush_helper_func(TOK_filc_load_cap);
+    vpush_helper_func(checked ? TOK_filc_load_ptr : TOK_filc_load_cap);
     vrott(3);
     gfunc_call(2);
     filc_store_reg(REG_IRET, VT_PTR, slot);
     return slot;
 }
 
+static int filc_access_proven(SValue *sv, int write);
+static void filc_register_addressed(void);
+
 static int filc_gv_prepare(int *kind, int *slot)
 {
-    int is_ptr;
+    int is_ptr, proven;
     if (!filc_on() || !(vtop->r & VT_LVAL) || !vtop->filc_chk)
         return 0;
     is_ptr = (vtop->type.t & VT_BTYPE) == VT_PTR && !(vtop->type.t & VT_ARRAY);
-    filc_emit_check(0);
+    proven = filc_access_proven(vtop, 0);
     if (is_ptr) {
-        *slot = filc_capture_load_cap();
+        *slot = filc_capture_load_cap_ex(!proven);
         *kind = FILC_KIND_SLOT;
     } else {
+        if (!proven)
+            filc_emit_check(0);
         *slot = 0;
         *kind = FILC_KIND_NONE;
     }
@@ -1687,13 +1701,17 @@ static int filc_cover_stack_addr(int offset, int size, int flags)
 
 /* A case label can sit inside a block after that block's declarations.
  * Jumping to the label skips those declarations, so cover the locals
- * that are already in scope and refresh their capability slots. */
-static void filc_recover_locals(void)
+ * that are already in scope and refresh their capability slots.
+ * `stop` is the local stack at an enclosing switch entry. Locals
+ * declared before that switch already ran, so a case does not
+ * re-register them. A named label passes NULL and recovers every
+ * in-scope local. */
+static void filc_recover_locals(Sym *stop)
 {
     Sym *s;
     if (!filc_on())
         return;
-    for (s = local_stack; s; s = s->prev) {
+    for (s = local_stack; s && s != stop; s = s->prev) {
         int size, align;
         CType ty;
         if (!s->filc_slot)
@@ -1803,6 +1821,238 @@ static void filc_lower_is_addr(void)
     vtop->filc_chk = (vtop->r & VT_LVAL) ? 1 : 0;
 }
 
+/* Integer and floating locals stay unregistered until their address is
+ * taken. Pointers, arrays, structs, and const objects keep a capability
+ * from the declaration. */
+static int filc_lazy_type(CType *type)
+{
+    int bt;
+    if (!type || (type->t & (VT_ARRAY | VT_VLA | VT_CONSTANT)))
+        return 0;
+    bt = type->t & VT_BTYPE;
+    if (bt == VT_PTR || bt == VT_FUNC || bt == VT_STRUCT || bt == VT_VOID)
+        return 0;
+    return is_integer_btype(bt) || is_float(type->t);
+}
+
+/* Stack offsets are signed. An unsigned end wraps when a local ends at
+ * offset 0, which is where an 8-byte parameter often sits. */
+static int filc_off_inside(long start, long size, long off)
+{
+    long end;
+    if (size <= 0)
+        return 0;
+    end = start + size;
+    if (end < start)
+        return 0;
+    return off >= start && off < end;
+}
+
+static int filc_range_inside(long start, long size, long off, long access)
+{
+    long end, aend;
+    if (size <= 0 || access <= 0)
+        return 0;
+    end = start + size;
+    aend = off + access;
+    if (end < start || aend < off)
+        return 0;
+    return off >= start && aend <= end;
+}
+
+static Sym *filc_local_containing(int c)
+{
+    Sym *s;
+    for (s = local_stack; s; s = s->prev) {
+        int size, align;
+        if ((s->r & VT_VALMASK) != VT_LOCAL && (s->r & VT_VALMASK) != VT_LLOCAL)
+            continue;
+        if (s->r & VT_SYM)
+            continue;
+        size = type_size(&s->type, &align);
+        if (filc_off_inside(s->c, size, c))
+            return s;
+    }
+    return NULL;
+}
+
+/* Emit cover+track into `slot`. The slot is allocated once; the call
+ * itself has to be emitted on every path that takes the address,
+ * because an earlier address in the source may sit on a branch that
+ * does not run. filc_cover is idempotent. */
+static void filc_cover_into_slot(int slot, int offset, int size, int flags)
+{
+    CType ty;
+    if (size < 0)
+        size = 0;
+    ty.t = VT_PTR;
+    ty.ref = NULL;
+    vset(&ty, VT_LOCAL, offset);
+    vpushs((addr_t)size);
+    vpushi(flags);
+    vpush_helper_func(TOK_filc_cover);
+    vrott(4);
+    gfunc_call(3);
+    filc_store_reg(REG_IRET, VT_PTR, slot);
+    filc_push_saved(slot, FILC_KIND_SLOT);
+    vpush_helper_func(TOK_filc_track);
+    vrott(2);
+    gfunc_call(1);
+}
+
+static void filc_register_sym(Sym *s)
+{
+    int size, align, flags;
+    if (!s)
+        return;
+    if ((s->r & VT_VALMASK) != VT_LOCAL || (s->r & VT_SYM))
+        return;
+    size = type_size(&s->type, &align);
+    if (size < 0)
+        size = 0;
+    flags = filc_obj_readonly(&s->type) ? FILC_F_READONLY : 0;
+    if (!s->filc_slot)
+        s->filc_slot = filc_raw_slot();
+    filc_cover_into_slot(s->filc_slot, s->c, size, flags);
+}
+
+/* The access is a direct reference to a local or a registered global,
+ * and [offset, offset+size) lies inside that object. Writes to a
+ * read-only object stay checked. Variable indexes and pointer
+ * dereferences do not keep a VT_LOCAL or VT_SYM address, so they
+ * stay checked. */
+static int filc_access_proven(SValue *sv, int write)
+{
+    int size, align;
+    unsigned long off, end;
+    if (!sv || !(sv->r & VT_LVAL) || (sv->type.t & VT_BITFIELD))
+        return 0;
+    size = type_size(&sv->type, &align);
+    if (size <= 0)
+        return 0;
+    if ((sv->r & VT_SYM) && (sv->r & VT_VALMASK) == VT_CONST) {
+        Sym *sym = sv->sym;
+        unsigned long osz;
+        unsigned flags;
+        if (!sym || !sym->a.filc_reg)
+            return 0;
+        if (sv->c.i < 0)
+            return 0;
+#if PTR_SIZE == 8
+        filc_sym_bounds(sym, &osz, &flags);
+#else
+        return 0;
+#endif
+        if (!osz)
+            return 0;
+        off = (unsigned long)sv->c.i;
+        end = off + (unsigned long)size;
+        if (end < off || end > osz)
+            return 0;
+        if (write && (flags & FILC_F_READONLY))
+            return 0;
+        return 1;
+    }
+    if ((sv->r & VT_VALMASK) == VT_LOCAL && !(sv->r & VT_SYM)
+        && (sv->r & VT_LVAL)) {
+        Sym *s = filc_local_containing((int)sv->c.i);
+        int osz;
+        if (!s)
+            return 0;
+        osz = type_size(&s->type, &align);
+        if (!filc_range_inside(s->c, osz, sv->c.i, size))
+            return 0;
+        if (write && filc_obj_readonly(&s->type))
+            return 0;
+        return 1;
+    }
+    return 0;
+}
+
+static void filc_register_addressed(void)
+{
+    Sym *s;
+    if (!filc_on() || !(vtop->r & VT_LVAL))
+        return;
+    if ((vtop->r & VT_SYM) || (vtop->r & VT_VALMASK) != VT_LOCAL)
+        return;
+    s = filc_local_containing((int)vtop->c.i);
+    if (!s)
+        return;
+    /* Lazy scalars are covered here, on this path, not only the first
+     * time the address appears in the source. Other locals already
+     * have a slot; attaching it lets compiler-generated addresses
+     * such as cleanup calls keep the object's lower. */
+    if (filc_lazy_type(&s->type))
+        filc_register_sym(s);
+    if (s->filc_slot) {
+        vtop->filc_kind = FILC_KIND_SLOT;
+        vtop->filc_slot = s->filc_slot;
+    }
+}
+
+static void filc_register_scope_scalars(void)
+{
+    Sym *s;
+    if (!filc_on())
+        return;
+    for (s = local_stack; s; s = s->prev) {
+        if (!s->filc_slot && filc_lazy_type(&s->type)
+            && (s->r & VT_VALMASK) == VT_LOCAL && !(s->r & VT_SYM))
+            filc_register_sym(s);
+    }
+}
+
+static void filc_need_stack_cleanup(void)
+{
+    filc_need_untrack = 1;
+}
+
+static void filc_emit_untrack_below(void)
+{
+    int jmp, after, n;
+    if (!filc_on())
+        return;
+    if (filc_need_untrack) {
+        vpush_helper_func(TOK_filc_untrack_below);
+        gfunc_call(0);
+        return;
+    }
+    /* A later VLA or computed goto may still need this call. An
+     * unpatched jump falls through into the call. If the function
+     * never moves the stack pointer, patch the jump past the call. */
+    jmp = gjmp(0);
+    vpush_helper_func(TOK_filc_untrack_below);
+    gfunc_call(0);
+    after = gind();
+    n = nb_filc_ujmp + 1;
+    if (n > nb_filc_ujmp_alloc) {
+        int a = nb_filc_ujmp_alloc ? nb_filc_ujmp_alloc * 2 : 8;
+        filc_ujmp = tcc_realloc(filc_ujmp, (unsigned long)a * sizeof(int));
+        filc_uafter = tcc_realloc(filc_uafter, (unsigned long)a * sizeof(int));
+        nb_filc_ujmp_alloc = a;
+    }
+    filc_ujmp[nb_filc_ujmp] = jmp;
+    filc_uafter[nb_filc_ujmp] = after;
+    nb_filc_ujmp = n;
+}
+
+static void filc_finish_untrack(void)
+{
+    int i;
+    if (!filc_need_untrack) {
+        for (i = 0; i < nb_filc_ujmp; i++)
+            gsym_addr(filc_ujmp[i], filc_uafter[i]);
+    }
+    tcc_free(filc_ujmp);
+    tcc_free(filc_uafter);
+    filc_ujmp = NULL;
+    filc_uafter = NULL;
+    nb_filc_ujmp = 0;
+    nb_filc_ujmp_alloc = 0;
+    filc_need_untrack = 0;
+}
+
 static void filc_bind_sym(Sym *s)
 {
     int is_local, flags;
@@ -1816,6 +2066,14 @@ static void filc_bind_sym(Sym *s)
         /* A VLA symbol addresses the slot that holds the payload pointer,
          * not the payload. Keep the capability, but do not check that slot. */
         vtop->filc_chk = ((vtop->r & VT_LVAL) && !(s->type.t & VT_VLA)) ? 1 : 0;
+        return;
+    }
+    if (is_local && !s->filc_slot && filc_lazy_type(&s->type)) {
+        /* Direct access is in bounds by construction. The check is
+         * skipped later when the address is still this local. */
+        vtop->filc_kind = FILC_KIND_NONE;
+        vtop->filc_slot = 0;
+        vtop->filc_chk = (vtop->r & VT_LVAL) ? 1 : 0;
         return;
     }
     if ((s->type.t & VT_BTYPE) == VT_FUNC)
@@ -1842,7 +2100,6 @@ static void filc_bind_local_lvalue(int c)
     Sym *s;
     for (s = local_stack; s; s = s->prev) {
         int size, align;
-        unsigned uc, us, ue;
         if (!s->filc_slot)
             continue;
         if ((s->r & VT_VALMASK) != VT_LOCAL && (s->r & VT_VALMASK) != VT_LLOCAL)
@@ -1850,12 +2107,7 @@ static void filc_bind_local_lvalue(int c)
         if (s->r & VT_SYM)
             continue;
         size = type_size(&s->type, &align);
-        if (size <= 0)
-            continue;
-        uc = (unsigned)c;
-        us = (unsigned)s->c;
-        ue = us + (unsigned)size;
-        if (uc >= us && uc < ue) {
+        if (filc_off_inside(s->c, size, c)) {
             vtop->filc_kind = FILC_KIND_SLOT;
             vtop->filc_slot = s->filc_slot;
             vtop->filc_chk = 1;
@@ -1956,7 +2208,7 @@ static void filc_spill_cap_here(int slot)
     if ((vtop->r & VT_LVAL) && vtop->filc_chk) {
         int bt = vtop->type.t & VT_BTYPE;
         if ((bt == VT_PTR || bt == VT_FUNC) && !(vtop->type.t & (VT_ARRAY | VT_VLA))) {
-            s = filc_capture_load_cap();
+            s = filc_capture_load_cap_ex(!filc_access_proven(vtop, 0));
             k = FILC_KIND_SLOT;
         }
     }
@@ -2199,6 +2451,16 @@ static void filc_func_enter(Sym *func)
         size = type_size(&s->type, &align);
         if (size < 0)
             size = 0;
+        if (filc_lazy_type(&s->type)) {
+            s->filc_slot = 0;
+            if (bt == VT_INT || bt == VT_LLONG) {
+                if (!seen_int) {
+                    seen_int = 1;
+                    argc_off = s->c;
+                }
+            }
+            continue;
+        }
         slot = filc_cover_stack_addr(s->c, size, 0);
         s->filc_slot = slot;
         if (bt == VT_STRUCT && inreg && !is_main) {
@@ -5846,6 +6108,7 @@ static int filc_try_alloca(const char *name, int nb)
     filc_store_reg(vtop->r & VT_VALMASK, VT_SIZE_T, sl);
     vpop();
     filc_alloca_size_slot = sl;
+    filc_need_stack_cleanup();
     return 1;
 }
 
@@ -6618,6 +6881,8 @@ static void move_reg(int r, int s, int t)
 /* get address of vtop (vtop MUST BE an lvalue) */
 ST_FUNC void gaddrof(void)
 {
+    if (tcc_state->filc)
+        filc_register_addressed();
     vtop->r &= ~VT_LVAL;
     /* tricky: if saved lvalue, then we can go back to lvalue */
     if ((vtop->r & VT_VALMASK) == VT_LLOCAL)
@@ -6895,7 +7160,8 @@ ST_FUNC int gv(int rc)
         vtop->type.t &= ~VT_STRUCT_MASK;
 
         if (filc_on() && (vtop->r & VT_LVAL) && vtop->filc_chk) {
-            filc_emit_check(0);
+            if (!filc_access_proven(vtop, 0))
+                filc_emit_check(0);
             vtop->filc_chk = 0;
             vtop->filc_kind = 0;
             vtop->filc_slot = 0;
@@ -8811,10 +9077,15 @@ ST_FUNC void vstore(void)
     if (filc_on() && (vtop[-1].r & VT_LVAL) && vtop[-1].filc_chk) {
         int dbt0 = vtop[-1].type.t & VT_BTYPE;
         filc_ptr_store = dbt0 == VT_PTR && !(vtop[-1].type.t & (VT_ARRAY | VT_BITFIELD));
-        vswap();
-        filc_emit_check(1);
-        vtop->filc_chk = 0;
-        vswap();
+        /* filc_store_ptr already checks bounds, alignment, and writability. */
+        if (!filc_ptr_store && !filc_access_proven(vtop - 1, 1)) {
+            vswap();
+            filc_emit_check(1);
+            vtop->filc_chk = 0;
+            vswap();
+        } else {
+            vtop[-1].filc_chk = 0;
+        }
     }
 
     if (sbt == VT_STRUCT) {
@@ -11232,7 +11503,7 @@ ST_FUNC void unary(void)
                 int bt = vtop->type.t & VT_BTYPE;
                 if ((bt == VT_PTR || bt == VT_FUNC)
                     && !(vtop->type.t & (VT_ARRAY | VT_VLA))) {
-                    ap_slot = filc_capture_load_cap();
+                    ap_slot = filc_capture_load_cap_ex(!filc_access_proven(vtop, 0));
                     ap_kind = FILC_KIND_SLOT;
                 }
             }
@@ -12468,7 +12739,15 @@ static void try_call_scope_cleanup(Sym *stop)
 	vtop->sym = vs;
         mk_pointer(&vtop->type);
 	gaddrof();
-	gfunc_call(1);
+        /* gfunc_call alone does not publish the pointer capability.
+         * The cleanup callee checks the pointer it is given. */
+        if (tcc_state->filc) {
+            int nb = 1;
+            filc_prepare_call(&nb, VT_VOID, 0);
+            gfunc_call(nb);
+            filc_after_call(-1, VT_VOID);
+        } else
+	    gfunc_call(1);
     }
 }
 
@@ -12854,6 +13133,7 @@ again:
         cur_switch = sw;
 
         new_scope_s(&o);
+        sw->lstk = o.lstk;
         skip('(');
         gexpr_decl();
         if (!is_integer_btype(vtop->type.t & VT_BTYPE))
@@ -12919,6 +13199,8 @@ again:
         if (tok == '*' && gnu_ext) {
             /* computed goto */
             next();
+            if (tcc_state->filc)
+                filc_need_stack_cleanup();
             gexpr();
             if ((vtop->type.t & VT_BTYPE) != VT_PTR)
                 expect("pointer");
@@ -12961,6 +13243,8 @@ again:
             filc_asm_warned = 1;
             tcc_warning("inline asm is not checked by -filc");
         }
+        if (tcc_state->filc)
+            filc_register_scope_scalars();
         asm_instr();
 
     } else {
@@ -12996,9 +13280,18 @@ again:
             /* SP is the live stack. Drop VLAs the restore abandoned.
              * case/default share this path; `s` is not a label there. */
             if (filc_on()) {
-                vpush_helper_func(TOK_filc_untrack_below);
-                gfunc_call(0);
-                filc_recover_locals();
+                Sym *stop = NULL;
+                filc_emit_untrack_below();
+                /* case and default recover only locals declared inside
+                 * the outermost enclosing switch. Named labels recover
+                 * every local still in scope. */
+                if (!filc_lab && cur_switch) {
+                    struct switch_t *sw = cur_switch;
+                    while (sw->prev)
+                        sw = sw->prev;
+                    stop = sw->lstk;
+                }
+                filc_recover_locals(stop);
                 if (filc_lab) {
                     CType ty;
                     if (!filc_lab->filc_slot)
@@ -13138,6 +13431,14 @@ static void init_putz(init_params *p, unsigned long c, int size)
         int slot, kind, daddr;
         vset(&int_type, VT_LOCAL | VT_LVAL, (int)c);
         filc_bind_local_lvalue((int)c);
+        if (!vtop->filc_slot) {
+            Sym *ls = filc_local_containing((int)c);
+            if (ls && filc_lazy_type(&ls->type)) {
+                filc_register_sym(ls);
+                vtop->filc_kind = FILC_KIND_SLOT;
+                vtop->filc_slot = ls->filc_slot;
+            }
+        }
         kind = vtop->filc_kind;
         slot = vtop->filc_slot;
         filc_materialize_addr();
@@ -14024,17 +14325,21 @@ static void decl_initializer_alloc(CType *type, AttributeDef *ad, int r,
      * would trip the write check. A second cover freezes it afterwards. */
     if (filc_on() && (r & VT_VALMASK) == VT_LOCAL && !(type->t & VT_VLA)) {
         int flags = 0, fslot;
-        if (filc_obj_readonly(type) && !has_init)
-            flags = FILC_F_READONLY;
-        fslot = filc_cover_stack_addr(addr, size > 0 ? size : 0, flags);
-        if (sym)
-            sym->filc_slot = fslot;
-        else if (!v) {
-            Sym *as = sym_push(anon_sym++, type, r, addr);
-            as->filc_slot = fslot;
-            vtop->filc_kind = FILC_KIND_SLOT;
-            vtop->filc_slot = fslot;
-            vtop->filc_chk = (vtop->r & VT_LVAL) ? 1 : 0;
+        int lazy = sym && filc_lazy_type(type) && !ad->cleanup_func
+            && !(r & VT_SYM);
+        if (!lazy) {
+            if (filc_obj_readonly(type) && !has_init)
+                flags = FILC_F_READONLY;
+            fslot = filc_cover_stack_addr(addr, size > 0 ? size : 0, flags);
+            if (sym)
+                sym->filc_slot = fslot;
+            else if (!v) {
+                Sym *as = sym_push(anon_sym++, type, r, addr);
+                as->filc_slot = fslot;
+                vtop->filc_kind = FILC_KIND_SLOT;
+                vtop->filc_slot = fslot;
+                vtop->filc_chk = (vtop->r & VT_LVAL) ? 1 : 0;
+            }
         }
     }
 
@@ -14058,6 +14363,7 @@ static void decl_initializer_alloc(CType *type, AttributeDef *ad, int r,
             /* Mark is the track depth before this scope's VLAs, so leaving
              * the scope uncovers them even when the payload address is reused. */
             if (filc_on()) {
+                filc_need_stack_cleanup();
                 cur_scope->filc_mark = filc_raw_slot();
                 vpush_helper_func(TOK_filc_track_mark);
                 gfunc_call(0);
@@ -14257,6 +14563,8 @@ static void gen_function(Sym *sym)
 
     gfunc_prolog(sym);
     filc_mark_slot = 0;
+    filc_need_untrack = 0;
+    nb_filc_ujmp = 0;
     if (tcc_state->filc)
         filc_func_enter(sym);
     tcc_debug_prolog_epilog(tcc_state, 0);
@@ -14264,8 +14572,10 @@ static void gen_function(Sym *sym)
     block(0);
     gsym(rsym);
     nocode_wanted = 0;
-    if (tcc_state->filc)
+    if (tcc_state->filc) {
+        filc_finish_untrack();
         filc_func_leave();
+    }
     tcc_debug_end_scope(NULL, !func_var);
     tcc_debug_prolog_epilog(tcc_state, 1);
     gfunc_epilog();
