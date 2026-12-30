@@ -1446,6 +1446,35 @@ void *filc_load_cap(void *lower, void *addr)
     return (void *)cap;
 }
 
+/* Check a pointer slot and return its capability in one call. The
+ * compiler uses this when the load was not proven in bounds. */
+void *filc_load_ptr(void *lower, void *addr)
+{
+    filc_object *o;
+    uintptr_t cap = 0, p, lo, hi;
+    size_t idx;
+    if (!filc_inits_done)
+        filc_apply_inits();
+    filc_lock();
+    o = filc_need(lower, "bad capability");
+    p = (uintptr_t)addr;
+    lo = (uintptr_t)o->payload;
+    hi = lo + o->size;
+    if (!addr) {
+        filc_unlock();
+        filc_panic("null capability");
+    }
+    if (p < lo || p > hi || sizeof(void *) > (size_t)(hi - p)) {
+        filc_unlock();
+        filc_panic("out of bounds");
+    }
+    idx = filc_aux_index(o, addr);
+    if (o->aux)
+        cap = o->aux[idx];
+    filc_unlock();
+    return (void *)cap;
+}
+
 void filc_store_cap(void *lower, void *addr, void *val_lower)
 {
     filc_object *o;
